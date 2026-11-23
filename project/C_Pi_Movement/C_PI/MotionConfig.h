@@ -1,0 +1,24 @@
+#pragma once
+#ifndef DEVICE_NAME
+#define DEVICE_NAME "2"
+#endif
+#ifndef MOTION_REFRESH_MS
+#define MOTION_REFRESH_MS 5000
+#endif
+#ifndef WIFI_ATTEMPT_MS
+#define WIFI_ATTEMPT_MS 30000
+#endif
+#ifndef MQTT_ATTEMPT_MS
+#define MQTT_ATTEMPT_MS 15000
+#endif
+#ifndef RETRY_INITIAL_MS
+#define RETRY_INITIAL_MS 1000
+#endif
+#ifndef RETRY_CAP_MS
+#define RETRY_CAP_MS 30000
+#endif
+#ifndef LOG_LEVEL
+#define LOG_LEVEL 2 // 0 ERROR, 1 WARN, 2 INFO, 3 DEBUG
+#endif
+static_assert(MOTION_REFRESH_MS > 0 && WIFI_ATTEMPT_MS > 0 && MQTT_ATTEMPT_MS > 0);
+static_assert(RETRY_INITIAL_MS > 0 && RETRY_CAP_MS >= RETRY_INITIAL_MS);

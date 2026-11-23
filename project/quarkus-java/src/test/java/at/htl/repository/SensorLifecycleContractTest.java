@@ -1,0 +1,116 @@
+package at.htl.repository;
+
+import at.htl.model.Duration;
+import at.htl.model.History;
+import at.htl.model.Seat;
+import at.htl.sockets.SeatWebSocket;
+import io.netty.handler.codec.mqtt.MqttQoS;
+import io.smallrye.reactive.messaging.mqtt.MqttMessage;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** Real ingestion and lifecycle, with only persistence, clock and socket boundaries mocked. */
+class SensorLifecycleContractTest {
+    private final SeatRepository repository = new SeatRepository();
+    private final SensorService service = new SensorService();
+    private final EntityManager em = mock(EntityManager.class);
+    private final Clock clock = mock(Clock.class);
+    private final Seat seat = new Seat("Test seat", true);
+    private final Instant start = Instant.parse("2026-10-19T08:00:00Z");
+
+    @BeforeEach
+    void setup() {
+        seat.setId(1L);
+        repository.em = em;
+        repository.clock = clock;
+        repository.ws = mock(SeatWebSocket.class);
+        service.seatRepository = repository;
+        when(em.find(Seat.class, 1L)).thenReturn(seat);
+        when(em.find(Duration.class, 1)).thenReturn(new Duration(35));
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+    }
+
+    private void at(int seconds) {
+        when(clock.instant()).thenReturn(start.plusSeconds(seconds));
+    }
+
+    private void deliver(SensorService target, String payload, boolean retained) {
+        target.handleIncoming(MqttMessage.of("pico-data", payload.getBytes(StandardCharsets.UTF_8),
+                MqttQoS.AT_LEAST_ONCE, retained)).toCompletableFuture().join();
+    }
+
+    private void motion() {
+        deliver(service, "{\"id\":\"1\",\"motion\":true}", false);
+    }
+
+    @Test
+    void continuousFiveSecondRefreshesPreserveOneIntervalAndReleaseAtDeadline() {
+        for (int seconds = 0; seconds <= 70; seconds += 5) {
+            at(seconds);
+            motion();
+            motion(); // QoS 1 duplicate delivery.
+            repository.checkInactiveSeats();
+            assertFalse(seat.getStatus());
+            assertEquals(start, seat.getOccupiedSince());
+        }
+        verify(em, never()).persist(any());
+        at(104);
+        repository.checkInactiveSeats();
+        assertFalse(seat.getStatus());
+        at(105);
+        repository.checkInactiveSeats();
+        repository.checkInactiveSeats();
+        assertTrue(seat.getStatus());
+        assertNull(seat.getOccupiedSince());
+        var history = ArgumentCaptor.forClass(History.class);
+        verify(em, times(1)).persist(history.capture());
+        assertEquals(105, history.getValue().getTimePassed());
+        verify(repository.ws, times(2)).broadcastSeatUpdate();
+    }
+
+    @Test
+    void rejectedMessagesNeitherReleaseNorExtendExistingOccupancy() {
+        at(0);
+        motion();
+        at(34);
+        for (String payload : new String[]{"{", "{\"id\":1,\"motion\":false}",
+                "{\"id\":1,\"status\":false}", "{\"id\":999,\"motion\":true}"}) {
+            deliver(service, payload, false);
+        }
+        deliver(service, "{\"id\":1,\"motion\":true}", true);
+        assertFalse(seat.getStatus());
+        assertEquals(start, seat.getOccupiedSince());
+        at(35);
+        repository.checkInactiveSeats();
+        assertTrue(seat.getStatus());
+        verify(em).persist(any(History.class));
+    }
+
+    @Test
+    void newConsumerCannotResurrectOccupancyFromRetainedMotion() {
+        at(0);
+        motion();
+        at(35);
+        repository.checkInactiveSeats();
+        SensorService resubscribed = new SensorService();
+        resubscribed.seatRepository = repository;
+        at(36);
+        deliver(resubscribed, "{\"id\":1,\"motion\":true}", true);
+        assertTrue(seat.getStatus());
+        assertNull(seat.getOccupiedSince());
+        // A genuinely current non-retained observation is still processed.
+        deliver(resubscribed, "{\"id\":1,\"motion\":true}", false);
+        assertFalse(seat.getStatus());
+        assertEquals(start.plusSeconds(36), seat.getOccupiedSince());
+    }
+}

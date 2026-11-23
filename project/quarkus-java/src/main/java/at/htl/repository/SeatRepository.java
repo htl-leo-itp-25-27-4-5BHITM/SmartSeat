@@ -3,7 +3,7 @@ package at.htl.repository;
 import at.htl.model.Duration;
 import at.htl.model.History;
 import at.htl.model.Seat;
-import at.htl.model.SensorMessage;
+
 import at.htl.repository.dto.HistorySeatCountDTO;
 import at.htl.repository.dto.SeatInformationDTO;
 import at.htl.repository.dto.SeatRenameDTO;
@@ -41,39 +41,24 @@ public class SeatRepository {
 
 
     @Transactional
-    public void updateSeatFromSensor(SensorMessage msg) {
+    public boolean updateSeatFromSensor(long seatId) {
 
-        Seat seat = em.find(Seat.class, msg.getId());
+        Seat seat = em.find(Seat.class, seatId);
 
         if (seat == null) {
-            return;
+            return false;
         }
-
-        boolean oldStatus = seat.getStatus();
-        boolean newStatus = msg.getStatus();
 
         Instant now = clock.instant();
-
-        if (oldStatus != newStatus) {
-
-            seat.setStatus(newStatus);
-
-            if (!newStatus) {
-                seat.setOccupiedSince(now);
-                inactiveCheckMap.put(seat.getId(), now);
-            } else {
-                seat.setOccupiedSince(null);
-                inactiveCheckMap.remove(seat.getId());
-            }
-
+        if (seat.getStatus()) {
+            // Storage uses false for occupied; sensor observations never release seats.
+            seat.setStatus(false);
+            seat.setOccupiedSince(now);
             ws.broadcastSeatUpdate();
-        } else {
-            if (!newStatus) {
-                inactiveCheckMap.put(seat.getId(), now);
-            }
         }
+        inactiveCheckMap.put(seat.getId(), now);
+        return true;
     }
-
 
     @Scheduled(every = "1s")
     @Transactional

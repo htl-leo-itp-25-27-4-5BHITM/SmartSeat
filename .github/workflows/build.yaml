@@ -13,6 +13,17 @@ jobs:
           java-version: '21'
           cache: 'maven'
           cache-dependency-path: 'project/quarkus-java/pom.xml'
-      - name: Build with Maven
-        run: mvn -B package --file pom.xml -DskipTests
+      - name: Test and build backend
+        run: mvn -B verify --file pom.xml
         working-directory: project/quarkus-java
+  Firmware-controller-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v5
+      - name: Configure firmware host tests
+        run: cmake -S project/C_Pi_Movement/C_PI/tests -B project/C_Pi_Movement/C_PI/build-host
+      - name: Build firmware host tests
+        run: cmake --build project/C_Pi_Movement/C_PI/build-host
+      - name: Test connection recovery and publication
+        run: ctest --test-dir project/C_Pi_Movement/C_PI/build-host --output-on-failure

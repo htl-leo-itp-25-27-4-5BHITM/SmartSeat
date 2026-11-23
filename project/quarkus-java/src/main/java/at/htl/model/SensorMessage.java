@@ -1,31 +1,24 @@
 package at.htl.model;
 
-public class SensorMessage {
+import com.fasterxml.jackson.databind.JsonNode;
 
-    private long id;
-    private Boolean status;
-
-    public SensorMessage() {
-    }
-
-    public SensorMessage(long id, Boolean status) {
-        this.id = id;
-        this.status = status;
-    }
-
-    public long getId() {
-        return id;
-    }
-
-    public void setId(long id) {
-        this.id = id;
-    }
-
-    public Boolean getStatus() {
-        return status;
-    }
-
-    public void setStatus(Boolean status) {
-        this.status = status;
+/** Validated wire observation; storage continues to use false for occupied. */
+public record SensorMessage(long id, boolean motion) {
+    public static SensorMessage parse(JsonNode value) {
+        if (value == null || !value.isObject() || value.has("status")
+                || !value.path("motion").isBoolean() || !value.path("motion").booleanValue()) {
+            throw new IllegalArgumentException("Invalid motion contract");
+        }
+        JsonNode id = value.path("id");
+        long seatId;
+        if (id.isIntegralNumber() && id.canConvertToLong()) {
+            seatId = id.longValue();
+        } else if (id.isTextual() && id.textValue().matches("[0-9]+")) {
+            seatId = Long.parseLong(id.textValue());
+        } else {
+            throw new IllegalArgumentException("Invalid seat identifier");
+        }
+        if (seatId <= 0) throw new IllegalArgumentException("Invalid seat identifier");
+        return new SensorMessage(seatId, true);
     }
 }

@@ -1,253 +1,231 @@
-#include <format>
-#include <string>
-
-#include <ctype.h>
 #include <stdio.h>
-#include <string.h>
-
+#include <stdarg.h>
+#include <stdint.h>
+#include <cstdlib>
 #include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
+#include "pico/stdio_usb.h"
 #include "pico/unique_id.h"
-
 #include "lwip/apps/mqtt.h"
 #include "lwip/ip_addr.h"
-#include "lwip/netif.h"
-
+#include "DeviceCredentials.h"
 #include "WLANConf.h"
-#include "hardware/watchdog.h"
+#include "MotionConfig.h"
 
-// -------------------- App Settings --------------------
-#ifndef DEVICE_NAME
-#define DEVICE_NAME "1"
-#endif
-
-#define MQTT_PORT 1883
-#define MQTT_KEEP_ALIVE_S 60
-
-#define MQTT_PUBLISH_QOS 1
-#define MQTT_PUBLISH_RETAIN 1
-
-#define TOPIC_STATUS "pico-data"
-
-#define MOTION_SENSOR_PIN 18
-#define SEND_INTERVAL_MS 500
-
-// Unique ID string length
-#define UNIQUE_ID_STR_LEN (PICO_UNIQUE_BOARD_ID_SIZE_BYTES * 2 + 1)
-
-// -------------------- Logging --------------------
-#ifndef INFO_printf
-#define INFO_printf printf
-#endif
-
-#ifndef ERROR_printf
-#define ERROR_printf printf
-#endif
-
-// -------------------- State --------------------
-typedef struct {
-    mqtt_client_t* mqtt_client_inst;
-    struct mqtt_connect_client_info_t mqtt_client_info;
-    ip_addr_t mqtt_server_address;
-    bool connect_done;
-} MQTT_CLIENT_DATA_T;
-
-// SYS reset
-static void reset_sys() {
-    watchdog_enable(1, 1);
-    while(1);
+static uint64_t uptime() { return to_ms_since_boot(get_absolute_time()); }
+static void log_event(int level, const char* component, const char* format, ...) {
+    if (level > LOG_LEVEL) return;
+    static const char* levels[] = {"ERROR", "WARN", "INFO", "DEBUG"};
+    printf("[%llu ms] %s %s ", (unsigned long long)uptime(), levels[level], component);
+    va_list args;
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    printf("\n");
 }
 
-// -------------------- MQTT helpers --------------------
-static void pub_request_cb(__unused void* arg, err_t err) {
-    if (err != ERR_OK) {
-        ERROR_printf("MQTT publish failed: %d\n", (int)err);
-        reset_sys();
-    }
-}
-
-static void publish_status(MQTT_CLIENT_DATA_T* state, bool motion) {
-    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, motion);
-
-    std::string payload = "{" +
-                          std::format("\"id\":\"{}\",\"status\":{}",
-                                      DEVICE_NAME, !motion ? "true" : "false") +
-                          "}";
-
-    cyw43_arch_lwip_begin();
-    err_t err =
-        mqtt_publish(state->mqtt_client_inst, TOPIC_STATUS, payload.data(),
-                     (u16_t)payload.length(), MQTT_PUBLISH_QOS,
-                     MQTT_PUBLISH_RETAIN, pub_request_cb, state);
-    cyw43_arch_lwip_end();
-
-    if (err != ERR_OK) {
-        ERROR_printf("mqtt_publish error: %d\n", (int)err);
-    }
-}
-
-// -------------------- MQTT connect --------------------
-static void mqtt_connection_cb(mqtt_client_t* client,
-                               void* arg,
-                               mqtt_connection_status_t status) {
-    (void)client;
-    MQTT_CLIENT_DATA_T* state = (MQTT_CLIENT_DATA_T*)arg;
-
-    INFO_printf("MQTT status=%d\n", (int)status);
-
-    if (status == MQTT_CONNECT_ACCEPTED) {
-        state->connect_done = true;
-        INFO_printf("MQTT connected (client_id=%s)\n",
-                    state->mqtt_client_info.client_id);
-
-    }
-
-    else {
-        state->connect_done = false;
-        ERROR_printf("MQTT connect failed\n");
-    }
-}
-
-// -------------------- Start MQTT --------------------
-static bool start_client(MQTT_CLIENT_DATA_T* state) {
-    state->mqtt_client_inst = mqtt_client_new();
-    
-    if (!state->mqtt_client_inst) {
-        ERROR_printf("MQTT client creation failed\n");
-        return false;
-    }
-
-    INFO_printf("Connecting MQTT to %s:%d\n",
-                ipaddr_ntoa(&state->mqtt_server_address), MQTT_PORT);
-
-    state->connect_done = false;
-
-    cyw43_arch_lwip_begin();
-
-    err_t err = mqtt_client_connect(
-        state->mqtt_client_inst, &state->mqtt_server_address, MQTT_PORT,
-        mqtt_connection_cb, state, &state->mqtt_client_info);
-
-    cyw43_arch_lwip_end();
-
-    if (err == MQTT_CONNECT_DISCONNECTED) {
-        INFO_printf("Reconnecting MQTT to %s:%d\n",
-                    ipaddr_ntoa(&state->mqtt_server_address), MQTT_PORT);
-
-        cyw43_arch_lwip_begin();
-
-        err = mqtt_client_connect(
-            state->mqtt_client_inst, &state->mqtt_server_address, MQTT_PORT,
-            mqtt_connection_cb, state, &state->mqtt_client_info);
-
-        cyw43_arch_lwip_end();
-    }
-
-    if (err != ERR_OK) {
-        ERROR_printf("mqtt_client_connect error: %d\n", (int)err);
-        return false;
-    }
-    return true;
-}
-
-// -------------------- Board init --------------------
-static int pico_init_board_peripherals(void) {
-    stdio_init_all();
-
-    gpio_init(MOTION_SENSOR_PIN);
-    gpio_set_dir(MOTION_SENSOR_PIN, GPIO_IN);
-
-    gpio_pull_down(MOTION_SENSOR_PIN);
-
-    if (cyw43_arch_init() != 0) {
-        ERROR_printf("cyw43 init failed\n");
-        return PICO_ERROR_CONNECT_FAILED;
-    }
-
-    return PICO_OK;
-}
-
-static void poll_sleep_ms(uint32_t ms) {
-    for (uint32_t t = 0; t < ms / 100; t++) {
-        cyw43_arch_poll();
-        sleep_ms(100);
-    }
-}
-
-// -------------------- Main --------------------
-int main() {
-    sleep_ms(1500);
-
-    hard_assert(pico_init_board_peripherals() == PICO_OK);
-
-    static MQTT_CLIENT_DATA_T state;
-    memset(&state, 0, sizeof(state));
-
-    char unique_id_buf[UNIQUE_ID_STR_LEN];
-    pico_get_unique_board_id_string(unique_id_buf, sizeof(unique_id_buf));
-    for (int i = 0; unique_id_buf[i]; i++)
-        unique_id_buf[i] = (char)tolower((unsigned char)unique_id_buf[i]);
-
-    static std::string client_id =
-        std::format("{} {}", DEVICE_NAME, unique_id_buf);
-
-    state.mqtt_client_info.client_id = client_id.c_str();
-    state.mqtt_client_info.keep_alive = MQTT_KEEP_ALIVE_S;
-
-#if defined(MQTT_USERNAMEV) && defined(MQTT_PASSWORDV)
-    state.mqtt_client_info.client_user = MQTT_USERNAMEV;
-    state.mqtt_client_info.client_pass = MQTT_PASSWORDV;
-#endif
-
-    cyw43_arch_enable_sta_mode();
-    int w = cyw43_arch_wifi_connect_timeout_ms(WIFI_NAME, WIFI_PASSWORDV,
-                                               CYW43_AUTH_WPA2_AES_PSK, 30000);
-    if (w != 0) {
-        ERROR_printf("WiFi connect failed: %d\n", w);
-        cyw43_arch_deinit();
-        return 1;
-    }
-
-    sleep_ms(500);
-    INFO_printf("WiFi IP: %s\n", ipaddr_ntoa(&(netif_list->ip_addr)));
-
-    if (!ipaddr_aton(MQTT_SERVERV, &state.mqtt_server_address)) {
-        ERROR_printf("Invalid MQTT_SERVERV: %s\n", MQTT_SERVERV);
-        cyw43_arch_deinit();
-        return 1;
-    }
-
-    if (!start_client(&state)) {
-        ERROR_printf("Failed to start MQTT client\n");
-        cyw43_arch_deinit();
-        return 1;
-    }
-
-    while (!state.connect_done) {
-        cyw43_arch_poll();
-        sleep_ms(100);
-    }
-
-    INFO_printf("Publishing motion status every %d ms on topic '%s'\n",
-                SEND_INTERVAL_MS, TOPIC_STATUS);
-
+enum class State { WIFI_CONNECTING, MQTT_CONNECTING, ONLINE, RETRY_WAIT };
+enum class Layer { WIFI, MQTT };
+struct Publication {
+    bool pending = false;
+    bool refresh = false;
+    uint32_t session = 0;
+};
+// All controller/client access, including callbacks, is serialized by the lwIP lock.
+static struct {
+    mqtt_client_t* client = nullptr;
+    mqtt_connect_client_info_t info{};
+    ip_addr_t address{};
+    State state = State::RETRY_WAIT;
+    Layer retry = Layer::WIFI;
+    uint64_t deadline = 0;
+    uint64_t next_sample = 0;
+    uint64_t next_refresh = 0;
+    uint32_t wifi_backoff = RETRY_INITIAL_MS;
+    uint32_t mqtt_backoff = RETRY_INITIAL_MS;
+    uint32_t session = 0;
     bool last_motion = false;
-    bool first_run = true;
+    Publication publication;
+} app;
 
-    while (true) {
-        cyw43_arch_poll();
+static void clear_session() {
+    // lwIP 2.2 SDK mqtt_disconnect detaches TCP callbacks, cancels the timer and
+    // clears pending request callbacks synchronously before these contexts are reused.
+    if (app.client) mqtt_disconnect(app.client);
+    ++app.session;
+    app.publication = {};
+    app.last_motion = false;
+    app.next_sample = app.next_refresh = 0;
+    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false);
+}
 
-        bool motion = gpio_get(MOTION_SENSOR_PIN) ? true : false;
+static void retry(Layer layer, const char* reason) {
+    clear_session();
+    app.state = State::RETRY_WAIT;
+    app.retry = layer;
+    uint32_t& backoff = layer == Layer::WIFI ? app.wifi_backoff : app.mqtt_backoff;
+    // Positive bounded jitter; total delay never exceeds the configured cap.
+    uint32_t room = RETRY_CAP_MS - backoff;
+    uint32_t jitter = (uint32_t)(uptime() % 251);
+    uint32_t delay = backoff + (jitter < room ? jitter : room);
+    app.deadline = uptime() + delay;
+    backoff = backoff > RETRY_CAP_MS / 2 ? RETRY_CAP_MS : backoff * 2;
+    log_event(1, layer == Layer::WIFI ? "WIFI" : "MQTT", "%s; retry in %lu ms", reason, (unsigned long)delay);
+}
 
-        if (first_run || motion != last_motion) {
-            publish_status(&state, motion);
-            INFO_printf("Motion changed -> %s (published)\n",
-                        !motion ? "true" : "false");
+static void published(void* arg, err_t error) {
+    auto* publication = static_cast<Publication*>(arg);
+    if (app.state != State::ONLINE || !publication->pending || publication->session != app.session) return;
+    log_event(error == ERR_OK ? (publication->refresh ? 3 : 2) : 1, "MQTT",
+              error == ERR_OK ? "Broker acknowledged motion" : "Motion acknowledgment failed (%d)", (int)error);
+    publication->pending = false;
+    // Defer disconnect until tick(): this callback runs inside lwIP request handling.
+    // A TCP session can still appear connected while broker acknowledgments time out.
+    if (error != ERR_OK) app.deadline = 0;
+}
 
-            last_motion = motion;
-            first_run = false;
+static void observe(bool refresh) {
+    // No stored payload and no offline queue. Every attempt checks the input anew.
+    if (!gpio_get(18) || app.publication.pending) return;
+    char payload[96];
+    int length = snprintf(payload, sizeof(payload), "{\"id\":\"%s\",\"motion\":true}", DEVICE_NAME);
+    if (length < 0 || length >= (int)sizeof(payload)) {
+        log_event(0, "MQTT", "Seat identifier exceeds payload capacity");
+        return;
+    }
+    app.publication = {true, refresh, app.session};
+    err_t error = mqtt_publish(app.client, "pico-data", payload, (u16_t)length,
+                               1, 0, published, &app.publication);
+    if (error != ERR_OK) {
+        app.publication.pending = false;
+        log_event(1, "MQTT", "Motion queue rejected (%d)", (int)error);
+    } else {
+        log_event(refresh ? 3 : 2, "MQTT", "Motion queued; awaiting broker acknowledgment");
+    }
+}
+
+static void connected(mqtt_client_t* client, void*, mqtt_connection_status_t status) {
+    if (client != app.client || (app.state != State::MQTT_CONNECTING && app.state != State::ONLINE)) return;
+    if (status != MQTT_CONNECT_ACCEPTED) {
+        // Controller owns cleanup and retries; callback only reports failure.
+        app.deadline = 0;
+        log_event(1, "MQTT", "Connection ended/rejected (%d)", (int)status);
+        return;
+    }
+    app.state = State::ONLINE;
+    app.mqtt_backoff = RETRY_INITIAL_MS;
+    app.deadline = UINT64_MAX;
+    log_event(2, "MQTT", "Connected");
+    app.last_motion = gpio_get(18);
+    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, app.last_motion);
+    log_event(2, "SENSOR", "Current input %s", app.last_motion ? "active" : "inactive");
+    if (app.last_motion) observe(false);
+    app.next_refresh = uptime() + MOTION_REFRESH_MS;
+    app.next_sample = uptime() + 500;
+}
+
+static void start_wifi() {
+    app.state = State::WIFI_CONNECTING;
+    app.deadline = uptime() + WIFI_ATTEMPT_MS;
+    log_event(2, "WIFI", "Starting connection attempt");
+    int error = cyw43_arch_wifi_connect_async(WIFI_NAME, WIFI_PASSWORDV, CYW43_AUTH_WPA2_AES_PSK);
+    if (error) retry(Layer::WIFI, "Connection start failed");
+}
+
+static void start_mqtt() {
+    app.state = State::MQTT_CONNECTING;
+    app.deadline = uptime() + MQTT_ATTEMPT_MS;
+    log_event(2, "MQTT", "Starting connection attempt");
+    err_t error = mqtt_client_connect(app.client, &app.address, 1883, connected, nullptr, &app.info);
+    if (error != ERR_OK) retry(Layer::MQTT, "Connection start failed");
+}
+
+static void tick() {
+    uint64_t now = uptime();
+    int wifi = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+    if (app.state == State::RETRY_WAIT) {
+        if (now >= app.deadline) {
+            if (app.retry == Layer::WIFI || wifi != CYW43_LINK_UP) start_wifi();
+            else start_mqtt();
         }
+    } else if (app.state == State::WIFI_CONNECTING) {
+        if (wifi == CYW43_LINK_UP) {
+            app.wifi_backoff = RETRY_INITIAL_MS;
+            log_event(2, "WIFI", "Connected");
+            start_mqtt();
+        } else if (wifi < 0 || now >= app.deadline) retry(Layer::WIFI, "Connection failed or deadline expired");
+    } else if (wifi != CYW43_LINK_UP) {
+        retry(Layer::WIFI, "Link lost");
+    } else if (app.state == State::MQTT_CONNECTING) {
+        if (now >= app.deadline) retry(Layer::MQTT, "Connection failed or deadline expired");
+    } else if (app.deadline == 0 || !mqtt_client_is_connected(app.client)) {
+        retry(Layer::MQTT, "Session lost");
+    } else if (now >= app.next_sample) {
+        app.next_sample = now + 500;
+        bool motion = gpio_get(18);
+        cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, motion);
+        bool rising = motion && !app.last_motion;
+        if (motion != app.last_motion) log_event(2, "SENSOR", "Input %s", motion ? "active" : "inactive");
+        app.last_motion = motion;
+        if (rising || now >= app.next_refresh) {
+            if (motion) observe(!rising);
+            app.next_refresh = now + MOTION_REFRESH_MS;
+        }
+    }
+}
 
-        poll_sleep_ms(SEND_INTERVAL_MS);
+int main() {
+    stdio_init_all();
+    // Allow a monitor to attach before initialization diagnostics are emitted.
+    // Headless startup remains bounded when no USB host is present.
+    uint64_t console_deadline = uptime() + 10000;
+    while (!stdio_usb_connected() && uptime() < console_deadline) sleep_ms(50);
+    sleep_ms(200);
+    log_event(2, "SYSTEM", "Starting motion reporter; refresh=%lu ms", (unsigned long)MOTION_REFRESH_MS);
+    if (!WIFI_NAME || !*WIFI_NAME || !WIFI_PASSWORDV || !*WIFI_PASSWORDV
+            || !MQTT_SERVERV || !*MQTT_SERVERV) {
+        log_event(0, "SYSTEM", "Missing configuration; provide local .env and rebuild firmware");
+        while (true) sleep_ms(1000);
+    }
+    gpio_init(18);
+    gpio_set_dir(18, GPIO_IN);
+    gpio_pull_down(18);
+    log_event(2, "SYSTEM", "Initializing radio");
+    if (cyw43_arch_init()) {
+        log_event(0, "SYSTEM", "Radio initialization failed; manual intervention required");
+        return 1;
+    }
+    log_event(2, "SYSTEM", "Radio initialized; enabling station mode");
+    cyw43_arch_enable_sta_mode();
+    log_event(2, "SYSTEM", "Station mode enabled");
+    static char client_id[64];
+    char unique[PICO_UNIQUE_BOARD_ID_SIZE_BYTES * 2 + 1];
+    pico_get_unique_board_id_string(unique, sizeof(unique));
+    snprintf(client_id, sizeof(client_id), "seat-%s-%s", DEVICE_NAME, unique);
+    app.info.client_id = client_id;
+    app.info.keep_alive = 60;
+    log_event(2, "SYSTEM", "MQTT identity configured");
+#if defined(MQTT_USERNAMEV) && defined(MQTT_PASSWORDV)
+    app.info.client_user = MQTT_USERNAMEV;
+    app.info.client_pass = MQTT_PASSWORDV;
+#endif
+    if (!ipaddr_aton(MQTT_SERVERV, &app.address)) {
+        log_event(0, "SYSTEM", "Invalid broker IP configuration; manual intervention required");
+        return 1;
+    }
+    log_event(2, "SYSTEM", "Broker address validated; allocating MQTT client");
+    cyw43_arch_lwip_begin();
+    app.client = mqtt_client_new(); // One client for the complete device lifetime.
+    cyw43_arch_lwip_end();
+    if (!app.client) {
+        log_event(0, "SYSTEM", "MQTT allocation failed; manual intervention required");
+        return 1;
+    }
+    log_event(2, "SYSTEM", "MQTT client allocated; starting controller");
+    while (true) {
+        cyw43_arch_lwip_begin();
+        tick();
+        cyw43_arch_lwip_end();
+        sleep_ms(50);
     }
 }

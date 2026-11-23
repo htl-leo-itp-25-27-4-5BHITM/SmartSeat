@@ -1,32 +1,16 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  SmartSeat zeigt die Verfügbarkeit von Lernkojen an.
+  Die Raspberry-Pi-Pico-Firmware in project/C_Pi_Movement/C_PI
+  meldet Bewegungen per MQTT an das Quarkus-Backend in project/quarkus-java.
+  Das Backend verarbeitet die Meldungen und verwaltet den Belegungsstatus.
+  Die bestehenden Anforderungen stehen in openspec/specs/.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+rules:
+  design:
+    - Bei Änderungen am MQTT-Vertrag die Auswirkungen auf Firmware und Backend
+      sowie die Kompatibilität bei getrennten Updates beschreiben.
+  tasks:
+    - Bei Änderungen am MQTT-Vertrag Prüfaufgaben für die betroffenen
+      Komponenten und ihre Zusammenarbeit vorsehen.

@@ -74,6 +74,33 @@ endif()
 #ADD EXEUTABLE
 add_executable(C_PI main.cpp )
 
+# A microcontroller has no host process environment. Embed local configuration
+# at build time; keep the generated credentials inside the ignored build folder.
+set(device_config "${CMAKE_CURRENT_BINARY_DIR}/DeviceCredentials.h")
+file(WRITE "${device_config}" "#pragma once\n")
+set(device_env "${CMAKE_CURRENT_LIST_DIR}/.env")
+if(EXISTS "${device_env}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${device_env}")
+    file(STRINGS "${device_env}" device_env_lines)
+    foreach(line IN LISTS device_env_lines)
+        if(line MATCHES "^[ \t]*([A-Z_][A-Z_0-9]*)[ \t]*=(.*)$")
+            set(key "${CMAKE_MATCH_1}")
+            string(STRIP "${CMAKE_MATCH_2}" value)
+            if(key MATCHES "^(WIFI_NAME|WIFI_PASSWORDV|MQTT_SERVERV|MQTT_USERNAMEV|MQTT_PASSWORDV)$")
+                if(value MATCHES "^\"(.*)\"$")
+                    set(value "${CMAKE_MATCH_1}")
+                elseif(value MATCHES "^'(.*)'$")
+                    set(value "${CMAKE_MATCH_1}")
+                endif()
+                string(REPLACE "\\" "\\\\" value "${value}")
+                string(REPLACE "\"" "\\\"" value "${value}")
+                file(APPEND "${device_config}" "#define ${key} \"${value}\"\n")
+            endif()
+        endif()
+    endforeach()
+endif()
+target_include_directories(C_PI PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 pico_set_program_name(C_PI "C_PI")
 pico_set_program_version(C_PI "0.1")
 

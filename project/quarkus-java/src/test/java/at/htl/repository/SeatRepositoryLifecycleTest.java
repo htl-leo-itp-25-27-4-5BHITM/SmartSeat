@@ -3,7 +3,7 @@ package at.htl.repository;
 import at.htl.model.Duration;
 import at.htl.model.History;
 import at.htl.model.Seat;
-import at.htl.model.SensorMessage;
+
 import at.htl.sockets.SeatWebSocket;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -37,17 +37,20 @@ class SeatRepositoryLifecycleTest {
 
         when(entityManager.find(Seat.class, 42L)).thenReturn(seat);
         when(entityManager.find(Duration.class, 1)).thenReturn(timeout);
-        when(clock.instant()).thenReturn(firstObservation, repeatedObservation, release);
+        when(clock.instant()).thenReturn(firstObservation, repeatedObservation, repeatedObservation.plusSeconds(34), release, release);
         when(clock.getZone()).thenReturn(ZoneId.of("Europe/Vienna"));
 
-        repository.updateSeatFromSensor(new SensorMessage(42L, false));
+        repository.updateSeatFromSensor(42L);
         assertFalse(seat.getStatus());
         assertEquals(firstObservation, seat.getOccupiedSince());
 
-        repository.updateSeatFromSensor(new SensorMessage(42L, false));
+        repository.updateSeatFromSensor(42L);
         assertEquals(firstObservation, seat.getOccupiedSince(),
                 "A repeated occupied observation must not restart the interval");
 
+        repository.checkInactiveSeats();
+        assertFalse(seat.getStatus(), "Refresh extends the inactivity deadline" );
+        repository.checkInactiveSeats();
         repository.checkInactiveSeats();
 
         assertTrue(seat.getStatus());
