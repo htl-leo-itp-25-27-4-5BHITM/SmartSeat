@@ -88,6 +88,66 @@
         };
     }
 
+    function seatDataFingerprint(seats) {
+        return JSON.stringify(seats
+            .map(seat => ({
+                id: seat.id,
+                name: seat.name,
+                status: seat.status,
+                state: seat.state,
+                floor: seat.floor,
+                wing: seat.wing,
+                mapX: seat.mapX,
+                mapY: seat.mapY,
+                occupiedSince: seat.occupiedSince
+            }))
+            .sort((left, right) => Number(left.id) - Number(right.id)));
+    }
+
+    function normalizeHealthState(state) {
+        return ["UNKNOWN", "ONLINE", "STALE", "OFFLINE"].includes(state) ? state : "UNKNOWN";
+    }
+
+    function formatLastSeenAge(lastSeenAt, now = Date.now()) {
+        if (!lastSeenAt) return "Noch keine Meldung empfangen";
+        const instant = Date.parse(lastSeenAt);
+        if (!Number.isFinite(instant)) return "Zeitpunkt nicht verfügbar";
+        const seconds = Math.max(0, Math.floor((now - instant) / 1000));
+        if (seconds < 60) return `Vor ${seconds} s`;
+        const minutes = Math.floor(seconds / 60);
+        if (minutes < 60) return `Vor ${minutes} min`;
+        const hours = Math.floor(minutes / 60);
+        return `Vor ${hours} h ${minutes % 60} min`;
+    }
+
+    function healthSummary(sensors) {
+        const counts = {UNKNOWN: 0, ONLINE: 0, STALE: 0, OFFLINE: 0};
+        sensors.forEach(sensor => counts[normalizeHealthState(sensor.sensorHealthState)] += 1);
+        return {total: sensors.length, ...counts};
+    }
+
+    function createSensorHealthRow(documentRef, sensor, now = Date.now()) {
+        const state = normalizeHealthState(sensor.sensorHealthState);
+        const row = documentRef.createElement("article");
+        row.className = "sensor-health-row";
+        row.dataset.state = state;
+
+        const indicator = documentRef.createElement("span");
+        indicator.className = "sensor-health-indicator";
+        indicator.setAttribute("aria-hidden", "true");
+        const name = documentRef.createElement("strong");
+        name.className = "sensor-health-name";
+        name.textContent = String(sensor.name ?? `Sensor ${sensor.id}`);
+        const stateText = documentRef.createElement("span");
+        stateText.className = "sensor-health-state";
+        stateText.textContent = state;
+        const age = documentRef.createElement("p");
+        age.className = "sensor-health-age";
+        age.textContent = formatLastSeenAge(sensor.sensorLastSeenAt, now);
+        row.append(indicator, name, stateText, age);
+        return row;
+    }
+
     const api = {
         canonicalState,
         stateLabel,
@@ -97,7 +157,12 @@
         formatElapsed,
         shiftIsoDate,
         groupSeatsByFloor,
-        buildChartModel
+        buildChartModel,
+        seatDataFingerprint,
+        normalizeHealthState,
+        formatLastSeenAge,
+        healthSummary,
+        createSensorHealthRow
     };
     root.SmartSeatLogic = api;
     if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -23,6 +23,8 @@ import static org.mockito.Mockito.*;
 class SensorLifecycleContractTest {
     private final SeatRepository repository = new SeatRepository();
     private final SensorService service = new SensorService();
+    private final SensorHealthService health = mock(SensorHealthService.class);
+    private final SensorHealthConfig healthConfig = new SensorHealthConfig();
     private final EntityManager em = mock(EntityManager.class);
     private final Clock clock = mock(Clock.class);
     private final Seat seat = new Seat("Test seat", true);
@@ -35,6 +37,9 @@ class SensorLifecycleContractTest {
         repository.clock = clock;
         repository.ws = mock(SeatWebSocket.class);
         service.seatRepository = repository;
+        service.sensorHealthService = health;
+        healthConfig.acceptFlatMotion = true;
+        service.sensorHealthConfig = healthConfig;
         when(em.find(Seat.class, 1L)).thenReturn(seat);
         when(em.find(Duration.class, 1)).thenReturn(new Duration(35));
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
@@ -51,6 +56,10 @@ class SensorLifecycleContractTest {
 
     private void motion() {
         deliver(service, "{\"id\":\"1\",\"motion\":true}", false);
+    }
+
+    private void heartbeat() {
+        deliver(service, "{\"messageType\":\"heartbeat\",\"data\":{\"id\":\"1\"}}", false);
     }
 
     @Test
@@ -75,7 +84,7 @@ class SensorLifecycleContractTest {
         var history = ArgumentCaptor.forClass(History.class);
         verify(em, times(1)).persist(history.capture());
         assertEquals(105, history.getValue().getTimePassed());
-        verify(repository.ws, times(2)).broadcastSeatUpdate();
+        verify(repository.ws).broadcastSeatUpdate();
     }
 
     @Test
@@ -104,6 +113,8 @@ class SensorLifecycleContractTest {
         repository.checkInactiveSeats();
         SensorService resubscribed = new SensorService();
         resubscribed.seatRepository = repository;
+        resubscribed.sensorHealthService = health;
+        resubscribed.sensorHealthConfig = healthConfig;
         at(36);
         deliver(resubscribed, "{\"id\":1,\"motion\":true}", true);
         assertTrue(seat.getStatus());
@@ -112,5 +123,25 @@ class SensorLifecycleContractTest {
         deliver(resubscribed, "{\"id\":1,\"motion\":true}", false);
         assertFalse(seat.getStatus());
         assertEquals(start.plusSeconds(36), seat.getOccupiedSince());
+    }
+
+    @Test
+    void heartbeatAndHealthAgeNeverMutateOccupancyOrHistory() {
+        at(0);
+        when(em.find(Seat.class, 1L)).thenReturn(seat);
+        heartbeat();
+        assertTrue(seat.getStatus());
+        assertNull(seat.getOccupiedSince());
+        verify(em, never()).persist(any());
+        verify(health).recordAccepted(1L, true);
+
+        at(1);
+        motion();
+        assertFalse(seat.getStatus());
+        at(20);
+        heartbeat();
+        assertFalse(seat.getStatus());
+        assertEquals(start.plusSeconds(1), seat.getOccupiedSince());
+        verify(em, never()).persist(any());
     }
 }

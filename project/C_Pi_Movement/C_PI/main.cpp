@@ -26,9 +26,12 @@ static void log_event(int level, const char* component, const char* format, ...)
 
 enum class State { WIFI_CONNECTING, MQTT_CONNECTING, ONLINE, RETRY_WAIT };
 enum class Layer { WIFI, MQTT };
+enum class MessageKind { MOTION, HEARTBEAT };
+enum class PublishPurpose { CONNECTION, MOTION_CHANGE, MOTION_REFRESH, LIVENESS };
 struct Publication {
     bool pending = false;
-    bool refresh = false;
+    MessageKind kind = MessageKind::HEARTBEAT;
+    PublishPurpose purpose = PublishPurpose::LIVENESS;
     uint32_t session = 0;
 };
 // All controller/client access, including callbacks, is serialized by the lwIP lock.
@@ -41,6 +44,7 @@ static struct {
     uint64_t deadline = 0;
     uint64_t next_sample = 0;
     uint64_t next_refresh = 0;
+    uint64_t next_liveness = 0;
     uint32_t wifi_backoff = RETRY_INITIAL_MS;
     uint32_t mqtt_backoff = RETRY_INITIAL_MS;
     uint32_t session = 0;
@@ -55,7 +59,7 @@ static void clear_session() {
     ++app.session;
     app.publication = {};
     app.last_motion = false;
-    app.next_sample = app.next_refresh = 0;
+    app.next_sample = app.next_refresh = app.next_liveness = 0;
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false);
 }
 
@@ -76,31 +80,41 @@ static void retry(Layer layer, const char* reason) {
 static void published(void* arg, err_t error) {
     auto* publication = static_cast<Publication*>(arg);
     if (app.state != State::ONLINE || !publication->pending || publication->session != app.session) return;
-    log_event(error == ERR_OK ? (publication->refresh ? 3 : 2) : 1, "MQTT",
-              error == ERR_OK ? "Broker acknowledged motion" : "Motion acknowledgment failed (%d)", (int)error);
+    const char* kind = publication->kind == MessageKind::MOTION ? "motion" : "heartbeat";
+    int success_level = publication->purpose == PublishPurpose::CONNECTION
+                        || publication->purpose == PublishPurpose::MOTION_CHANGE ? 2 : 3;
+    if (error == ERR_OK) log_event(success_level, "MQTT", "Broker acknowledged %s", kind);
+    else log_event(1, "MQTT", "%s acknowledgment failed (%d)", kind, (int)error);
     publication->pending = false;
+    if (error == ERR_OK) app.next_liveness = uptime() + LIVENESS_INTERVAL_MS;
     // Defer disconnect until tick(): this callback runs inside lwIP request handling.
     // A TCP session can still appear connected while broker acknowledgments time out.
     if (error != ERR_OK) app.deadline = 0;
 }
 
-static void observe(bool refresh) {
-    // No stored payload and no offline queue. Every attempt checks the input anew.
-    if (!gpio_get(18) || app.publication.pending) return;
-    char payload[96];
-    int length = snprintf(payload, sizeof(payload), "{\"id\":\"%s\",\"motion\":true}", DEVICE_NAME);
+static void publish_current(MessageKind kind, PublishPurpose purpose) {
+    if (app.publication.pending) return;
+    char payload[128];
+    int length = kind == MessageKind::MOTION
+        ? snprintf(payload, sizeof(payload),
+                   "{\"messageType\":\"motion\",\"data\":{\"id\":\"%s\",\"motion\":true}}", DEVICE_NAME)
+        : snprintf(payload, sizeof(payload),
+                   "{\"messageType\":\"heartbeat\",\"data\":{\"id\":\"%s\"}}", DEVICE_NAME);
     if (length < 0 || length >= (int)sizeof(payload)) {
         log_event(0, "MQTT", "Seat identifier exceeds payload capacity");
         return;
     }
-    app.publication = {true, refresh, app.session};
+    app.publication = {true, kind, purpose, app.session};
     err_t error = mqtt_publish(app.client, "pico-data", payload, (u16_t)length,
                                1, 0, published, &app.publication);
+    const char* label = kind == MessageKind::MOTION ? "Motion" : "Heartbeat";
     if (error != ERR_OK) {
         app.publication.pending = false;
-        log_event(1, "MQTT", "Motion queue rejected (%d)", (int)error);
+        app.next_liveness = uptime() + RETRY_INITIAL_MS;
+        log_event(1, "MQTT", "%s queue rejected (%d); retry scheduled", label, (int)error);
     } else {
-        log_event(refresh ? 3 : 2, "MQTT", "Motion queued; awaiting broker acknowledgment");
+        int level = purpose == PublishPurpose::CONNECTION || purpose == PublishPurpose::MOTION_CHANGE ? 2 : 3;
+        log_event(level, "MQTT", "%s queued; awaiting broker acknowledgment", label);
     }
 }
 
@@ -119,9 +133,12 @@ static void connected(mqtt_client_t* client, void*, mqtt_connection_status_t sta
     app.last_motion = gpio_get(18);
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, app.last_motion);
     log_event(2, "SENSOR", "Current input %s", app.last_motion ? "active" : "inactive");
-    if (app.last_motion) observe(false);
-    app.next_refresh = uptime() + MOTION_REFRESH_MS;
-    app.next_sample = uptime() + 500;
+    uint64_t now = uptime();
+    app.next_liveness = UINT64_MAX;
+    publish_current(app.last_motion ? MessageKind::MOTION : MessageKind::HEARTBEAT,
+                    PublishPurpose::CONNECTION);
+    app.next_refresh = now + MOTION_REFRESH_MS;
+    app.next_sample = now + 500;
 }
 
 static void start_wifi() {
@@ -167,10 +184,20 @@ static void tick() {
         bool rising = motion && !app.last_motion;
         if (motion != app.last_motion) log_event(2, "SENSOR", "Input %s", motion ? "active" : "inactive");
         app.last_motion = motion;
-        if (rising || now >= app.next_refresh) {
-            if (motion) observe(!rising);
+        bool refresh_due = motion && now >= app.next_refresh;
+        bool liveness_due = now >= app.next_liveness;
+        if (!app.publication.pending && (rising || refresh_due || (motion && liveness_due))) {
+            PublishPurpose purpose = rising ? PublishPurpose::MOTION_CHANGE
+                    : refresh_due ? PublishPurpose::MOTION_REFRESH : PublishPurpose::LIVENESS;
+            publish_current(MessageKind::MOTION, purpose);
+        }
+        if (rising || refresh_due) {
             app.next_refresh = now + MOTION_REFRESH_MS;
         }
+    }
+    if (app.state == State::ONLINE && !app.publication.pending && now >= app.next_liveness) {
+        publish_current(app.last_motion ? MessageKind::MOTION : MessageKind::HEARTBEAT,
+                        PublishPurpose::LIVENESS);
     }
 }
 
@@ -181,7 +208,8 @@ int main() {
     uint64_t console_deadline = uptime() + 10000;
     while (!stdio_usb_connected() && uptime() < console_deadline) sleep_ms(50);
     sleep_ms(200);
-    log_event(2, "SYSTEM", "Starting motion reporter; refresh=%lu ms", (unsigned long)MOTION_REFRESH_MS);
+    log_event(2, "SYSTEM", "Starting motion reporter; refresh=%lu ms, liveness=%lu ms",
+              (unsigned long)MOTION_REFRESH_MS, (unsigned long)LIVENESS_INTERVAL_MS);
     if (!WIFI_NAME || !*WIFI_NAME || !WIFI_PASSWORDV || !*WIFI_PASSWORDV
             || !MQTT_SERVERV || !*MQTT_SERVERV) {
         log_event(0, "SYSTEM", "Missing configuration; provide local .env and rebuild firmware");

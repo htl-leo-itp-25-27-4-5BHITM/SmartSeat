@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Seat Dashboard</title>
+    <script src="./scripts/frontend-logic.js"></script>
     <script>
         let timestamp = new Date().getTime();
         let link = document.createElement('link');
@@ -92,6 +93,15 @@
 
         <section id="section3">
             <h2 class="panel-title">Leaderboard</h2>
+        </section>
+
+        <section id="sensor-health" aria-labelledby="sensor-health-title">
+            <div class="sensor-health-heading">
+                <h2 class="panel-title" id="sensor-health-title">Sensorstatus</h2>
+                <span id="sensor-health-connection" role="status">Verbindung wird hergestellt …</span>
+            </div>
+            <p id="sensor-health-summary" aria-live="polite">Noch keine Sensordaten.</p>
+            <div id="sensor-health-list" class="sensor-health-list"></div>
         </section>
 
 

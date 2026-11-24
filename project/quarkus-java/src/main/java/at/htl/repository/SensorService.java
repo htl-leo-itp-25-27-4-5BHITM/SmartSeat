@@ -3,8 +3,8 @@ package at.htl.repository;
 import at.htl.model.SensorMessage;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.smallrye.reactive.messaging.mqtt.MqttMessage;
 import io.smallrye.common.annotation.Blocking;
+import io.smallrye.reactive.messaging.mqtt.MqttMessage;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
@@ -19,32 +19,40 @@ public class SensorService {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    @Inject
-    SeatRepository seatRepository;
+    @Inject SeatRepository seatRepository;
+    @Inject SensorHealthService sensorHealthService;
+    @Inject SensorHealthConfig sensorHealthConfig;
 
     @Incoming("pico-data")
     @Blocking
     public CompletionStage<Void> handleIncoming(MqttMessage<byte[]> message) {
         if (message.isRetain()) {
-            LOG.warn("Rejected retained motion observation");
-        } else {
-            SensorMessage observation = null;
-            try {
-                observation = SensorMessage.parse(JSON.readTree(message.getPayload()));
-            } catch (IOException | IllegalArgumentException e) {
-                // Do not print arbitrary payloads or exception messages containing payload data.
-                LOG.warn("Rejected invalid motion observation");
-            }
-            if (observation != null) {
-                LOG.infof("MQTT received: {\"id\":\"%d\",\"motion\":true}", observation.id());
-                if (seatRepository.updateSeatFromSensor(observation.id())) {
-                    LOG.infof("Seat %d: occupancy started/refreshed", observation.id());
-                } else {
-                    LOG.warnf("Rejected motion observation for unknown seat %d", observation.id());
-                }
-            }
+            LOG.warn("Rejected retained sensor message");
+            return message.ack();
         }
-        // Invalid input is consumed deliberately so it cannot poison the channel.
+
+        SensorMessage observation;
+        try {
+            observation = SensorMessage.parse(JSON.readTree(message.getPayload()), sensorHealthConfig.acceptsFlatMotion());
+        } catch (IOException | IllegalArgumentException e) {
+            LOG.warn("Rejected invalid sensor message");
+            return message.ack();
+        }
+
+        boolean accepted = observation.kind() == SensorMessage.Kind.MOTION
+                ? seatRepository.updateSeatFromSensor(observation.id())
+                : seatRepository.sensorExists(observation.id());
+
+        if (!accepted) {
+            LOG.warnf("Rejected sensor message for unknown seat %d", observation.id());
+            return message.ack();
+        }
+
+        sensorHealthService.recordAccepted(observation.id(), !observation.legacy());
+        if (observation.legacy()) {
+            LOG.warnf("Accepted legacy flat motion for seat %d", observation.id());
+        }
+        sensorHealthService.publishCurrent();
         return message.ack();
     }
 }

@@ -1,0 +1,6 @@
+# Idle envelope mode: initial heartbeat and one liveness cadence.
+await connected PT10S
+await publications>=1 PT10S
+wait liveness
+await publications>=2 PT5S
+quit

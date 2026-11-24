@@ -1,0 +1,8 @@
+await connected PT10S
+motion on
+await publications>=2 PT10S
+# Run this named scenario with equal --motion-refresh and --liveness values.
+# The next deadline then makes the single controller evaluation select motion.
+wait refresh
+await publications>=3 PT5S
+quit

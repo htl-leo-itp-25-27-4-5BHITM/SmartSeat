@@ -1,0 +1,12 @@
+await connected PT10S
+motion on
+motion off
+disconnect
+wait PT1S
+reconnect
+await sessions>=2 PT10S
+disconnect
+wait PT1S
+reconnect
+await sessions>=3 PT10S
+quit

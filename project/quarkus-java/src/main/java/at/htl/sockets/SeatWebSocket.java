@@ -1,6 +1,8 @@
 package at.htl.sockets;
 
 import at.htl.repository.SeatRepository;
+import at.htl.repository.SensorHealthService;
+import at.htl.repository.dto.SeatSnapshotDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.websockets.next.*;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -19,6 +21,9 @@ public class SeatWebSocket {
 
     @Inject
     SeatRepository seatRepository;
+
+    @Inject
+    SensorHealthService sensorHealthService;
 
     @Inject
     ObjectMapper mapper;
@@ -51,7 +56,7 @@ public class SeatWebSocket {
 
     private void sendAllSeats(WebSocketConnection connection) {
         try {
-            var seats = seatRepository.getAllSeats();
+            var seats = currentSnapshot();
             String json = mapper.writeValueAsString(seats);
             connection.sendText(json)
                     .subscribe().with(
@@ -68,7 +73,7 @@ public class SeatWebSocket {
                 connections.size(), java.time.LocalTime.now());
 
         try {
-            var seats = seatRepository.getAllSeats();
+            var seats = currentSnapshot();
             String json = mapper.writeValueAsString(seats);
 
             for (WebSocketConnection connection : connections) {
@@ -81,5 +86,14 @@ public class SeatWebSocket {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    private java.util.List<SeatSnapshotDTO> currentSnapshot() {
+        return seatRepository.getAllSeats().stream()
+                .map(seat -> SeatSnapshotDTO.from(
+                        seat,
+                        sensorHealthService.stateFor(seat.id()),
+                        sensorHealthService.lastSeenAt(seat.id())))
+                .toList();
     }
 }

@@ -1,0 +1,7 @@
+await connected PT10S
+disconnect
+await disconnected PT2S
+wait PT2S
+reconnect
+await sessions>=2 PT10S
+quit

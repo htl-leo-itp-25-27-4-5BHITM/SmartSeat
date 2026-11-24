@@ -59,6 +59,6 @@ class SeatRepositoryLifecycleTest {
         verify(entityManager).persist(history.capture());
         assertEquals(96, history.getValue().getTimePassed(),
                 "Elapsed time must remain continuous while Vienna leaves daylight-saving time");
-        verify(webSocket, times(2)).broadcastSeatUpdate();
+        verify(webSocket).broadcastSeatUpdate();
     }
 }

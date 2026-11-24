@@ -1,0 +1,7 @@
+await connected PT10S
+motion on
+await publications>=2 PT10S
+wait refresh
+await publications>=3 PT5S
+motion off
+quit

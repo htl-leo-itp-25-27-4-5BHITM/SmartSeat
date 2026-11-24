@@ -1,10 +1,13 @@
 # Pico motion reporting
 
-The firmware and backend use `{"id":"1","motion":true}` on `pico-data`.
+The firmware and backend use strict motion and heartbeat envelopes on `pico-data`:
+`{"messageType":"motion","data":{"id":"2","motion":true}}` and
+`{"messageType":"heartbeat","data":{"id":"2"}}`.
 The backend also accepts positive integral numeric ids. It rejects legacy `status`,
 mixed contracts, false/non-boolean motion, invalid ids, unknown seats, malformed
 JSON and retained observations. It consumes rejected messages so ingestion continues.
-Stored seat status remains false for occupied; public seat APIs are unchanged.
+Stored seat status remains false for occupied. Existing seat fields and the
+array-shaped `/ws/seats` contract remain unchanged while health fields are additive.
 
 ## Configuration and build
 
@@ -18,8 +21,9 @@ commits and command history. MQTT uses port 1883 and a 60 second keepalive.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| DEVICE_NAME | "1" | Positive integer seat id as a string; must exist in backend |
+| DEVICE_NAME | "2" | Positive integer seat id as a string; must exist in backend |
 | MOTION_REFRESH_MS | 5000 | Current active motion refresh interval |
+| LIVENESS_INTERVAL_MS | 10000 | Maximum interval between broker-acknowledged supported messages |
 | WIFI_ATTEMPT_MS | 30000 | Wi-Fi attempt deadline |
 | MQTT_ATTEMPT_MS | 15000 | MQTT acceptance deadline |
 | RETRY_INITIAL_MS | 1000 | Initial retry delay per network layer |
@@ -29,8 +33,10 @@ commits and command history. MQTT uses port 1883 and a 60 second keepalive.
 Change the header defaults or provide compiler definitions. GPIO 18 is sampled
 only online, every 500 ms. Startup waits at most 10 seconds for a USB serial monitor so initialization messages can be captured. A reconnect samples immediately. Wi-Fi and MQTT
 backoff are independent, double to the cap, and reset on their respective success.
-Only one publication is in flight; queue errors and acknowledgment errors are
-logged. Subsequent scheduled attempts use the current GPIO reading. There is
+Only one publication is in flight. An acknowledged motion publication resets the
+same ten-second liveness deadline and suppresses a redundant heartbeat; otherwise
+the device sends a heartbeat. Queue errors and acknowledgment errors are logged.
+Subsequent scheduled attempts use the current GPIO reading. There is
 no saved failed payload, offline transition collection or application replay.
 lwIP disconnect synchronously clears pending callbacks; the one client and its
 static callback context are reused only after disconnect under the background
@@ -61,11 +67,15 @@ expire normally; motion occurring entirely offline is intentionally lost.
    an empty retained payload on `pico-data` (for example, Mosquitto's `-t pico-data
    -r -n` options). Do not put credentials in shared commands or captures.
 3. With devices still stopped, subscribe using a fresh broker client and confirm
-   no retained observation arrives. Deploy the new backend, then flash devices.
-4. Confirm active motion starts occupancy, refresh preserves its original start,
-   falling edges send nothing, and inactivity creates exactly one completed interval.
-5. Roll back backend and firmware together if needed. Stop devices and clear the
-   retained topic again before restarting. Do not replay the maintenance window.
+   no retained observation arrives. Deploy the backend with
+   `smartseat.sensor.accept-flat-motion=true`, then flash envelope firmware.
+4. Confirm active motion starts occupancy, heartbeats never affect occupancy,
+   motion acknowledgments suppress redundant heartbeats, and dashboard health moves
+   through the configured thresholds.
+5. Observe the backend's seat-id-only legacy-use telemetry. After all devices use
+   envelopes, optionally set `smartseat.sensor.accept-flat-motion=false` and restart.
+6. For rollback, re-enable compatibility before restoring old firmware. Stop devices
+   and clear the retained topic again before restarting. Do not replay the maintenance window.
 
 QoS 1 uses non-retained publications and clean MQTT sessions. An in-flight message
 can have an ambiguous outcome at disconnect; duplicate observations refresh the
@@ -84,12 +94,24 @@ Never include reusable secrets in the evidence.
 - Drop Wi-Fi during motion, restore it, and repeat; recovery needs no power cycle.
 - Restart the broker while Wi-Fi stays up; MQTT recovers independently.
 - Reconnect with active input: one immediate current observation, then refreshes.
-- Reconnect with inactive input, including a complete offline pulse: no observation.
+- Reconnect with inactive input, including after a complete offline pulse: one current heartbeat, never a replayed motion observation.
 - Force queue exhaustion/acknowledgment failure: visible warning, no reboot or backlog;
   later attempts sample current input. Repeat reconnects to check stable client use.
 - Hold motion longer than backend timeout: one occupied interval with unchanged start.
 - End motion: no false observation; release occurs after the last observation plus timeout.
 - Resubscribe/restart backend without current motion: no retained occupancy reappears.
+- Leave the connected sensor idle for several intervals: only strict heartbeat envelopes
+  appear on `pico-data`, at non-retained QoS 1, and no occupancy/history changes occur.
+- Hold motion through a heartbeat deadline: the acknowledged motion envelope wins and
+  no redundant heartbeat appears for that liveness interval.
+- Unplug the Pico after an accepted envelope: the dashboard moves from `ONLINE` through
+  `STALE` to `OFFLINE` at the configured boundaries while the seat lifecycle remains independent.
+- Run old flat firmware beside upgraded envelope firmware with compatibility enabled:
+  only `pico-data` is used, legacy telemetry identifies the old seat, and all sensors
+  without an envelope remain compatibility-mode `ONLINE`.
+- After legacy telemetry stays absent for the agreed observation period, disable flat
+  compatibility and repeat envelope traffic plus one rejected flat message; then
+  re-enable compatibility once to prove the retained parser branch supports rollback.
 
 Record timings and sanitized captures in the change's verification notes. Physical
 checks remain required even when software tests and firmware compilation pass.
@@ -133,3 +155,9 @@ time, one history interval, release at the exact inactivity deadline, and reject
 of stale retained input after a new consumer is created. It does not connect to a
 real broker. GitHub Actions now runs backend tests and the host firmware tests on
 push; firmware host tests use only synthetic test credentials.
+
+Run the standalone dashboard logic tests from `project/quarkus-java` with:
+
+```text
+node --test src/test/js/frontend-logic.test.js
+```

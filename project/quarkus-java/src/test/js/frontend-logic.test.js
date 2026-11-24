@@ -1,9 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const {
     buildChartModel,
     formatElapsed,
+    formatLastSeenAge,
     groupSeatsByFloor,
+    healthSummary,
+    createSensorHealthRow,
+    seatDataFingerprint,
     shiftIsoDate
 } = require("../../main/resources/META-INF/resources/scripts/frontend-logic.js");
 
@@ -48,4 +54,78 @@ test("moves the selected chart date by exactly one local calendar day", () => {
     assert.equal(shiftIsoDate("2026-10-31", 1), "2026-11-01");
     assert.equal(shiftIsoDate("2026-12-31", 1), "2027-01-01");
     assert.equal(shiftIsoDate("2028-02-28", 1), "2028-02-29");
+});
+
+test("summarizes all sensor states and reflects recovery", () => {
+    const sensors = [
+        {sensorHealthState: "UNKNOWN"}, {sensorHealthState: "ONLINE"},
+        {sensorHealthState: "STALE"}, {sensorHealthState: "OFFLINE"}
+    ];
+    assert.deepEqual(healthSummary(sensors), {
+        total: 4, UNKNOWN: 1, ONLINE: 1, STALE: 1, OFFLINE: 1
+    });
+    sensors[3].sensorHealthState = "ONLINE";
+    assert.deepEqual(healthSummary(sensors), {
+        total: 4, UNKNOWN: 1, ONLINE: 2, STALE: 1, OFFLINE: 0
+    });
+});
+
+test("formats nullable and absolute sensor last-seen instants", () => {
+    assert.equal(formatLastSeenAge(null), "Noch keine Meldung empfangen");
+    assert.equal(formatLastSeenAge("invalid"), "Zeitpunkt nicht verfügbar");
+    assert.equal(formatLastSeenAge("2026-11-23T10:00:00Z", Date.parse("2026-11-23T10:00:42Z")), "Vor 42 s");
+    assert.equal(formatLastSeenAge("2026-11-23T10:00:00Z", Date.parse("2026-11-23T11:02:00Z")), "Vor 1 h 2 min");
+});
+
+test("renders names through textContent and keeps a textual non-color state", () => {
+    class Element {
+        constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.textContent = ""; }
+        setAttribute(name, value) { this.attributes[name] = value; }
+        append(...children) { this.children.push(...children); }
+    }
+    const documentRef = {createElement: tag => new Element(tag)};
+    const row = createSensorHealthRow(documentRef, {
+        id: 1, name: "<img src=x onerror=alert(1)>",
+        sensorHealthState: "OFFLINE", sensorLastSeenAt: null
+    });
+    assert.equal(row.dataset.state, "OFFLINE");
+    assert.equal(row.children[1].textContent, "<img src=x onerror=alert(1)>");
+    assert.equal(row.children[2].textContent, "OFFLINE");
+    assert.equal(row.children[3].textContent, "Noch keine Meldung empfangen");
+});
+
+test("health-only snapshots keep the seat analytics fingerprint stable", () => {
+    const baseline = [{
+        id: 1, name: "Koje 1", status: true, state: "FREE", floor: "1OG", wing: "Left",
+        mapX: 0.2, mapY: 0.3, occupiedSince: null,
+        sensorHealthState: "ONLINE", sensorLastSeenAt: "2026-11-23T10:00:00Z"
+    }];
+    const heartbeat = [{...baseline[0], sensorLastSeenAt: "2026-11-23T10:00:10Z"}];
+    const transition = [{...heartbeat[0], sensorHealthState: "STALE"}];
+    const occupied = [{...transition[0], status: false, state: "OCCUPIED", occupiedSince: "2026-11-23T10:00:12Z"}];
+    assert.equal(seatDataFingerprint(heartbeat), seatDataFingerprint(baseline));
+    assert.equal(seatDataFingerprint(transition), seatDataFingerprint(baseline));
+    assert.notEqual(seatDataFingerprint(occupied), seatDataFingerprint(baseline));
+});
+
+test("dashboard uses one socket, gates analytics, and exposes a narrow viewport panel", () => {
+    const resources = path.resolve(__dirname, "../../main/resources/META-INF/resources");
+    const dashboard = fs.readFileSync(path.join(resources, "scripts/dashboard.js"), "utf8");
+    assert.equal((dashboard.match(/new WebSocket\(/g) || []).length, 1);
+    assert.match(dashboard, /\/ws\/seats/);
+    assert.doesNotMatch(dashboard, /\/ws\/sensor-health/);
+    assert.match(dashboard, /if \(seatDataChanged\) refreshLeaderboard\(\)/);
+    const closeHandler = dashboard.slice(
+        dashboard.indexOf("seatSocket.onclose"),
+        dashboard.indexOf("};", dashboard.indexOf("seatSocket.onclose")) + 2
+    );
+    assert.match(closeHandler, /setHealthConnection\(false\)/);
+    assert.doesNotMatch(closeHandler, /sensorHealthData\s*=/);
+
+    const html = fs.readFileSync(path.join(resources, "dashboard.html"), "utf8");
+    const css = fs.readFileSync(path.join(resources, "styles/dashboard.css"), "utf8");
+    assert.match(html, /id="sensor-health"/);
+    assert.match(html, /id="sensor-health-list"/);
+    assert.match(css, /@media \(max-width: 680px\)/);
+    assert.match(css, /\.sensor-health-list \{ overflow: visible; \}/);
 });

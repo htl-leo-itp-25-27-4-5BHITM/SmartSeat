@@ -77,9 +77,9 @@ function editName(id) {
     const seat = seatsData.find(s => s.id === id);
 
     document.getElementById(`box${id}`).innerHTML = `
- <input 
-    type="text" 
-    id="name${id}" 
+ <input
+    type="text"
+    id="name${id}"
     value="${seat.name}"
     onkeydown="handleRename(event, ${id})"
     onclick="event.stopPropagation()"
@@ -207,19 +207,12 @@ async function getAverageWaitingTimesBySeat() {
 
 
 const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-const ws = new WebSocket(`${protocol}://${window.location.host}/ws/seats`);
-ws.onopen = () => console.log("Verbunden!");
+let sensorHealthData = [];
+let seatSocket;
+let seatReconnectTimer;
+let seatAnalyticsFingerprint = null;
 
-
-ws.onmessage = (e) => {
-    let seats = JSON.parse(e.data);
-
-    if (!Array.isArray(seats)) seats = [seats];
-    seatsData = seats;
-
-    renderSeats()
-    renderSeatOptions()
-
+function refreshLeaderboard() {
     getAverageWaitingTimesBySeat().then(data => {
         data.sort((a, b) => a.average - b.average);
 
@@ -251,11 +244,57 @@ ws.onmessage = (e) => {
         </ol>
     `;
     });
+}
 
-};
+function applySeatSnapshot(snapshot) {
+    const seats = Array.isArray(snapshot) ? snapshot : [snapshot];
+    const nextFingerprint = SmartSeatLogic.seatDataFingerprint(seats);
+    const seatDataChanged = nextFingerprint !== seatAnalyticsFingerprint;
+    seatAnalyticsFingerprint = nextFingerprint;
+    seatsData = seats;
+    sensorHealthData = seats;
+    renderSeats();
+    renderSeatOptions();
+    renderSensorHealth();
+    if (seatDataChanged) refreshLeaderboard();
+}
 
-ws.onerror = (err) => console.error("Fehler:", err);
-ws.onclose = () => console.log("Verbindung geschlossen");
+function renderSensorHealth(now = Date.now()) {
+    const list = document.getElementById("sensor-health-list");
+    const summaryElement = document.getElementById("sensor-health-summary");
+    if (!list || !summaryElement) return;
+    list.replaceChildren(...sensorHealthData.map(sensor =>
+        SmartSeatLogic.createSensorHealthRow(document, sensor, now)));
+    const summary = SmartSeatLogic.healthSummary(sensorHealthData);
+    summaryElement.textContent = `${summary.ONLINE} online, ${summary.STALE} verzögert, ` +
+        `${summary.OFFLINE} nicht erreichbar, ${summary.UNKNOWN} unbekannt (${summary.total} gesamt)`;
+}
+
+function setHealthConnection(connected) {
+    const status = document.getElementById("sensor-health-connection");
+    if (!status) return;
+    status.dataset.connected = String(connected);
+    status.textContent = connected ? "Dashboard-Verbindung aktiv" : "Dashboard-Verbindung unterbrochen";
+}
+
+function connectSeats() {
+    seatSocket = new WebSocket(`${protocol}://${window.location.host}/ws/seats`);
+    seatSocket.onopen = () => setHealthConnection(true);
+    seatSocket.onmessage = event => applySeatSnapshot(JSON.parse(event.data));
+    seatSocket.onerror = error => {
+        console.error("Fehler:", error);
+        seatSocket.close();
+    };
+    seatSocket.onclose = () => {
+        setHealthConnection(false);
+        clearTimeout(seatReconnectTimer);
+        seatReconnectTimer = setTimeout(connectSeats, 2000);
+    };
+}
+
+setHealthConnection(false);
+connectSeats();
+setInterval(() => renderSensorHealth(), 1000);
 
 async function login() {
     const username = document.getElementById("username").value.trim();

@@ -163,44 +163,54 @@ static void mqtt_rejection_and_queue_start_error() {
 }
 static void rising_edge_payload_refresh_and_falling_edge() {
     online();
-    CHECK(fake::sent.empty());
+    CHECK(fake::sent.size() == 1);
+    CHECK(fake::sent[0].payload == std::string("{\"messageType\":\"heartbeat\",\"data\":{\"id\":\"") + DEVICE_NAME + "\"}}");
+    ack();
     fake::motion = true;
     step(app.next_sample);
-    CHECK(fake::sent.size() == 1);
-    CHECK(fake::sent[0].topic == "pico-data");
-    CHECK(fake::sent[0].payload == "{\"id\":\"1\",\"motion\":true}");
-    CHECK(fake::sent[0].qos == 1 && fake::sent[0].retain == 0);
+    CHECK(fake::sent.size() == 2);
+    CHECK(fake::sent[1].topic == "pico-data");
+    CHECK(fake::sent[1].payload == std::string("{\"messageType\":\"motion\",\"data\":{\"id\":\"") + DEVICE_NAME + "\",\"motion\":true}}");
+    CHECK(fake::sent[1].qos == 1 && fake::sent[1].retain == 0);
     ack();
     auto refresh = app.next_refresh;
     step(refresh - 500);
-    CHECK(fake::sent.size() == 1);
-    step(refresh);
     CHECK(fake::sent.size() == 2);
+    step(refresh);
+    CHECK(fake::sent.size() == 3);
     ack();
     fake::motion = false;
     step(app.next_sample);
     step(app.next_refresh);
-    CHECK(fake::sent.size() == 2);
+    CHECK(fake::sent.size() == 3);
+    step(app.next_liveness);
+    CHECK(fake::sent.size() == 4);
+    CHECK(fake::sent.back().payload == std::string("{\"messageType\":\"heartbeat\",\"data\":{\"id\":\"") + DEVICE_NAME + "\"}}");
 }
 static void reconnect_samples_active_and_inactive() {
     for (bool motion : {false, true}) {
         online();
+        ack();
         fake::wifi = 0;
         step(100);
         CHECK(app.state == State::RETRY_WAIT && app.retry == Layer::WIFI);
         CHECK(!app.last_motion && !app.publication.pending);
-        CHECK(app.next_sample == 0 && app.next_refresh == 0);
+        CHECK(app.next_sample == 0 && app.next_refresh == 0 && app.next_liveness == 0);
         fake::motion = motion;
         step(app.deadline);
         fake::wifi = CYW43_LINK_UP;
         step(fake::now + 50);
         connection(MQTT_CONNECT_ACCEPTED);
-        CHECK(fake::sent.size() == (motion ? 1u : 0u));
+        CHECK(fake::sent.size() == 2u);
+        CHECK(fake::sent.back().payload == (motion
+              ? std::string("{\"messageType\":\"motion\",\"data\":{\"id\":\"") + DEVICE_NAME + "\",\"motion\":true}}"
+              : std::string("{\"messageType\":\"heartbeat\",\"data\":{\"id\":\"") + DEVICE_NAME + "\"}}"));
         CHECK(fake::allocations == 1);
     }
 }
 static void offline_pulse_is_not_sampled_or_replayed() {
     online();
+    ack();
     connection(MQTT_CONNECT_DISCONNECTED);
     step(100);
     int reads = fake::reads;
@@ -211,7 +221,8 @@ static void offline_pulse_is_not_sampled_or_replayed() {
     CHECK(fake::reads == reads);
     step(app.deadline);
     connection(MQTT_CONNECT_ACCEPTED);
-    CHECK(fake::sent.empty());
+    CHECK(fake::sent.size() == 2);
+    CHECK(fake::sent.back().payload.find("heartbeat") != std::string::npos);
 }
 static void wifi_loss_during_mqtt_attempt_recovers_wifi_first() {
     reset();
@@ -226,18 +237,21 @@ static void wifi_loss_during_mqtt_attempt_recovers_wifi_first() {
 }
 static void failed_queue_does_not_replay_after_motion_ends() {
     online();
+    ack();
     fake::publish_error = ERR_MEM;
     fake::motion = true;
     step(app.next_sample);
-    CHECK(!app.publication.pending && fake::sent.empty());
+    CHECK(!app.publication.pending && fake::sent.size() == 1);
     CHECK(captured.find("Motion queue rejected") != std::string::npos);
     fake::motion = false;
     fake::publish_error = ERR_OK;
     step(app.next_refresh);
-    CHECK(fake::sent.empty());
+    CHECK(fake::sent.size() == 2);
+    CHECK(fake::sent.back().payload.find("heartbeat") != std::string::npos);
+    ack();
     fake::motion = true;
     step(app.next_sample);
-    CHECK(fake::sent.size() == 1);
+    CHECK(fake::sent.size() == 3);
 }
 static void failed_ack_and_bounded_inflight() {
     online(true);
@@ -246,7 +260,7 @@ static void failed_ack_and_bounded_inflight() {
     CHECK(fake::sent.size() == 1); // No second payload while an ack is outstanding.
     ack(ERR_TIMEOUT);
     CHECK(!app.publication.pending && app.state == State::ONLINE);
-    CHECK(captured.find("Motion acknowledgment failed") != std::string::npos);
+    CHECK(captured.find("motion acknowledgment failed") != std::string::npos);
     CHECK(app.deadline == 0);
     fake::motion = false;
     step(fake::now + 50);
@@ -256,10 +270,12 @@ static void failed_ack_and_bounded_inflight() {
     step(app.deadline);
     CHECK(app.state == State::MQTT_CONNECTING);
     connection(MQTT_CONNECT_ACCEPTED);
-    CHECK(app.state == State::ONLINE && !app.publication.pending);
+    CHECK(app.state == State::ONLINE && app.publication.pending);
+    CHECK(fake::sent.back().payload.find("heartbeat") != std::string::npos);
+    ack();
     fake::motion = true;
     step(app.next_sample);
-    CHECK(fake::sent.size() == 2);
+    CHECK(fake::sent.size() == 3);
 }
 static void disconnect_cancels_callbacks_and_stale_outcomes() {
     online(true);
@@ -277,20 +293,42 @@ static void disconnect_cancels_callbacks_and_stale_outcomes() {
     connection(MQTT_CONNECT_ACCEPTED);
     auto logs = captured;
     locked([&] { published(&old_context, ERR_OK); });
-    CHECK(captured == logs && !app.publication.pending);
-    CHECK(fake::sent.size() == 1);
+    CHECK(captured == logs && app.publication.pending);
+    CHECK(fake::sent.size() == 2);
 }
 static void repeated_mqtt_recovery_reuses_client() {
     online();
+    ack();
     for (int i = 0; i < 100; ++i) {
         connection(MQTT_CONNECT_DISCONNECTED);
         step(fake::now + 50);
         step(app.deadline);
         connection(MQTT_CONNECT_ACCEPTED);
+        ack();
     }
     CHECK(fake::allocations == 1 && fake::wifi_attempts == 1);
     CHECK(fake::mqtt_attempts == 101);
     CHECK(app.state == State::ONLINE);
+}
+static void idle_cadence_and_motion_suppresses_heartbeat() {
+    online(false);
+    CHECK(fake::sent.size() == 1 && fake::sent.back().payload.find("heartbeat") != std::string::npos);
+    ack();
+    uint64_t deadline = app.next_liveness;
+    step(deadline - 1);
+    CHECK(fake::sent.size() == 1);
+    step(deadline);
+    CHECK(fake::sent.size() == 2 && fake::sent.back().payload.find("heartbeat") != std::string::npos);
+    ack();
+
+    fake::motion = true;
+    step(app.next_sample);
+    CHECK(fake::sent.back().payload.find("motion") != std::string::npos);
+    ack();
+    deadline = app.next_liveness;
+    app.next_refresh = deadline;
+    step(deadline);
+    CHECK(fake::sent.back().payload.find("motion") != std::string::npos);
 }
 static void logging_levels_and_secrets() {
     online(true);
@@ -328,6 +366,7 @@ int main() {
         {"ack failure and bounded inflight", failed_ack_and_bounded_inflight},
         {"callback cleanup and stale session", disconnect_cancels_callbacks_and_stale_outcomes},
         {"100 recoveries reuse one client", repeated_mqtt_recovery_reuses_client},
+        {"idle cadence and motion priority", idle_cadence_and_motion_suppresses_heartbeat},
         {"quiet info and detailed debug", logging_levels_and_secrets},
     };
     int failures = 0;

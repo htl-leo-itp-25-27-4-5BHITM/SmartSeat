@@ -4,6 +4,70 @@ This project uses Quarkus, the Supersonic Subatomic Java Framework.
 
 If you want to learn more about Quarkus, please visit its website: <https://quarkus.io/>.
 
+## Sensor protocol, health, and rollout
+
+All current devices publish non-retained QoS 1 messages on the single `pico-data`
+topic. The accepted envelope schemas are exact; additional or missing properties,
+unknown message types, `motion=false`, and the older `status` shape are rejected:
+
+```json
+{"messageType":"motion","data":{"id":"2","motion":true}}
+```
+
+```json
+{"messageType":"heartbeat","data":{"id":"2"}}
+```
+
+During a backend-first migration, `smartseat.sensor.accept-flat-motion=true` also
+accepts only the exact previous shape `{"id":"2","motion":true}`. Each accepted
+flat message logs a seat identifier as legacy-use telemetry and continues occupancy
+processing. It does not opt that sensor into age-based health. Keep this parser branch
+in the code when the setting is false so compatibility can be re-enabled for rollback.
+
+The related backend settings use ISO-8601 durations:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `smartseat.sensor.accept-flat-motion` | `true` | Enable the exact flat-motion compatibility branch |
+| `smartseat.sensor.online-threshold` | `PT20S` | Maximum age reported as `ONLINE` |
+| `smartseat.sensor.offline-threshold` | `PT35S` | Age above which a sensor is `OFFLINE` |
+| `smartseat.sensor.device-liveness-interval` | `PT10S` | Deployed firmware `LIVENESS_INTERVAL_MS` |
+| `smartseat.sensor.liveness-safety-margin` | `PT5S` | Positive margin beyond three liveness opportunities |
+
+Configuration startup enforces positive ordered thresholds and
+`offline >= 3 * device-liveness-interval + liveness-safety-margin`. With the defaults,
+35 seconds covers three ten-second opportunities plus five seconds. Backend reception
+time is authoritative. `lastSeenAt` and the envelope-seen marker live only in memory
+and reset on every application restart.
+
+While compatibility is enabled, every configured sensor that has not sent an envelope
+in the current backend process appears `ONLINE`/green even without evidence or a
+timestamp. Its first accepted envelope changes it to evidence-based `ONLINE`, `STALE`,
+or `OFFLINE` evaluation. With compatibility disabled, a sensor without runtime evidence
+is `UNKNOWN`. Sensor health never starts, refreshes, releases, or completes occupancy.
+
+Roll out in this order:
+
+1. Clear any retained `pico-data` value using a privately configured broker client;
+   do not put credentials in commands, captures, or documentation.
+2. Deploy the backend with flat compatibility enabled before deploying envelope-only firmware.
+3. Upgrade devices incrementally and observe the `Accepted legacy flat motion for seat …`
+   telemetry until it remains absent for the agreed observation period.
+4. Optionally set `smartseat.sensor.accept-flat-motion=false`, restart the backend, and
+   verify envelope-only traffic. The compatibility code remains available.
+5. To roll back, re-enable compatibility first and then restore older firmware if needed.
+   Never run envelope-only devices against the former flat-only backend.
+
+The existing `/ws/seats` endpoint remains the only realtime WebSocket. Its array-shaped
+snapshot keeps every existing seat field and adds `sensorHealthState` plus nullable
+`sensorLastSeenAt` to each seat. Connections and reconnections receive a complete
+combined snapshot; accepted sensor messages, health-boundary transitions, and seat
+changes publish another complete snapshot. The dashboard reloads history-backed
+leaderboard analytics only when seat or occupancy fields change. A WebSocket outage is
+shown separately and does not rewrite the last known device-health states. The endpoint
+keeps the dashboard's existing access behavior and does not introduce or claim new
+server-side WebSocket authorization.
+
 ## Running the application in dev mode
 
 You can run your application in dev mode that enables live coding using:

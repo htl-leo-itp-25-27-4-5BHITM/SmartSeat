@@ -54,10 +54,14 @@ public class SeatRepository {
             // Storage uses false for occupied; sensor observations never release seats.
             seat.setStatus(false);
             seat.setOccupiedSince(now);
-            ws.broadcastSeatUpdate();
         }
         inactiveCheckMap.put(seat.getId(), now);
         return true;
+    }
+
+    @Transactional
+    public boolean sensorExists(long seatId) {
+        return em.find(Seat.class, seatId) != null;
     }
 
     @Scheduled(every = "1s")
@@ -97,6 +101,7 @@ public class SeatRepository {
 
 
     //<editor-fold desc="Basic Functions">
+    @Transactional
     public List<SeatInformationDTO> getAllSeats() {
         return em.createQuery("select s from Seat s join fetch s.location order by s.id", Seat.class)
                 .getResultStream()

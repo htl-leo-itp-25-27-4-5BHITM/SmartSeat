@@ -27,3 +27,42 @@ jobs:
         run: cmake --build project/C_Pi_Movement/C_PI/build-host
       - name: Test connection recovery and publication
         run: ctest --test-dir project/C_Pi_Movement/C_PI/build-host --output-on-failure
+  Simulator-unit-and-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+          cache-dependency-path: 'project/pico-terminal-simulator/pom.xml'
+      - name: Test and package standalone simulator
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./mvnw.cmd -B package
+          else
+            sh ./mvnw -B package
+          fi
+          java -jar target/pico-terminal-simulator.jar --help
+        working-directory: project/pico-terminal-simulator
+  Simulator-broker-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+          cache-dependency-path: 'project/pico-terminal-simulator/pom.xml'
+      - name: Run real Mosquitto contract tests
+        run: sh ./scripts/run-broker-it.sh
+        working-directory: project/pico-terminal-simulator
