@@ -8,7 +8,7 @@ import java.time.Duration;
 
 @ApplicationScoped
 public class SensorHealthConfig {
-    @ConfigProperty(name = "smartseat.sensor.accept-flat-motion", defaultValue = "true")
+    @ConfigProperty(name = "smartseat.sensor.accept-flat-motion", defaultValue = "false")
     boolean acceptFlatMotion;
 
     @ConfigProperty(name = "smartseat.sensor.online-threshold", defaultValue = "PT20S")

@@ -5,7 +5,9 @@ import at.htl.model.History;
 import at.htl.model.Seat;
 
 import at.htl.sockets.SeatWebSocket;
+import jakarta.enterprise.event.Event;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -19,6 +21,7 @@ import static org.mockito.Mockito.*;
 class SeatRepositoryLifecycleTest {
 
     @Test
+    @SuppressWarnings("unchecked")
     void preservesStartOnRepeatedObservationAndReleasesAcrossDstBoundary() {
         EntityManager entityManager = mock(EntityManager.class);
         SeatWebSocket webSocket = mock(SeatWebSocket.class);
@@ -27,6 +30,11 @@ class SeatRepositoryLifecycleTest {
         repository.em = entityManager;
         repository.ws = webSocket;
         repository.clock = clock;
+        repository.seatChanges = mock(Event.class);
+        doAnswer(invocation -> {
+            repository.publishCommittedChange(invocation.getArgument(0));
+            return null;
+        }).when(repository.seatChanges).fire(any());
 
         Seat seat = new Seat("Testplatz", true);
         seat.setId(42L);
@@ -35,7 +43,7 @@ class SeatRepositoryLifecycleTest {
         Instant repeatedObservation = Instant.parse("2026-10-25T01:00:30Z");
         Instant release = Instant.parse("2026-10-25T01:01:06Z");
 
-        when(entityManager.find(Seat.class, 42L)).thenReturn(seat);
+        when(entityManager.find(Seat.class, 42L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(seat);
         when(entityManager.find(Duration.class, 1)).thenReturn(timeout);
         when(clock.instant()).thenReturn(firstObservation, repeatedObservation, repeatedObservation.plusSeconds(34), release, release);
         when(clock.getZone()).thenReturn(ZoneId.of("Europe/Vienna"));

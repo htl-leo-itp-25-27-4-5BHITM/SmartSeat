@@ -28,12 +28,12 @@
 
 <main id="app-main">
     <section id="map-view" class="view" aria-labelledby="map-heading">
-        <h2 id="map-heading" class="sr-only">Sitzplatzkarten nach Stockwerk</h2>
+        <h2 id="map-heading" class="sr-only">Kojenkarte nach Stockwerk</h2>
         <div id="location-message" class="inline-message" role="status" hidden></div>
         <div id="floor-maps" aria-live="polite"></div>
         <aside id="seat-details" class="seat-details" aria-live="polite">
-            <h2>Sitzplatzdetails</h2>
-            <p>Wählen Sie einen Sitzplatz per Maus oder Tastatur aus.</p>
+            <h2>Kojendetails</h2>
+            <p>Wählen Sie eine Koje per Maus oder Tastatur aus.</p>
         </aside>
     </section>
 
@@ -46,7 +46,7 @@
         <div class="chart-toolbar">
             <div>
                 <h2 id="chart-heading">Stündliche Auslastung</h2>
-                <p>Prozentualer Anteil der belegten Zeit innerhalb jeder Sitzplatz-Stunde.</p>
+                <p>Prozentualer Anteil der belegten Zeit innerhalb jeder Stunde.</p>
             </div>
             <div class="date-navigation" aria-label="Datum auswählen">
                 <button id="previous-date" class="date-arrow" type="button"
@@ -56,6 +56,7 @@
                         aria-label="Einen Tag vor">&#8594;</button>
             </div>
         </div>
+        <p id="chart-live-status" role="status" hidden></p>
         <div id="chart-message" class="chart-message" role="status" hidden>
             Für dieses Datum sind keine abgeschlossenen Belegungsdaten verfügbar.
         </div>
@@ -63,7 +64,7 @@
             <div class="chart-container">
                 <canvas id="myChart" aria-label="Stündliche Auslastung in Prozent" role="img"></canvas>
             </div>
-            <div id="chart-values-accessible" class="sr-only" aria-live="polite"></div>
+            <div id="chart-values-accessible" class="sr-only"></div>
         </div>
     </section>
 </main>

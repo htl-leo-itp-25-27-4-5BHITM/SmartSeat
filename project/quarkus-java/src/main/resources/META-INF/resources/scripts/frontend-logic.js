@@ -88,6 +88,60 @@
         };
     }
 
+    function prepareLiveOccupancy(snapshot, receivedAt) {
+        return {
+            ...snapshot,
+            asOf: Date.parse(snapshot.asOf),
+            nextDay: Date.parse(snapshot.nextDay),
+            receivedAt,
+            hourRanges: snapshot.hourRanges.map(range => ({
+                hour: range.hour,
+                start: Date.parse(range.start),
+                end: Date.parse(range.end)
+            })),
+            seats: snapshot.seats.map(seat => ({
+                ...seat,
+                occupiedSince: Date.parse(seat.occupiedSince)
+            }))
+        };
+    }
+
+    function estimateServerTime(snapshot, monotonicNow) {
+        return snapshot.asOf + Math.max(0, monotonicNow - snapshot.receivedAt);
+    }
+
+    function buildLiveChartModel(snapshot, monotonicNow) {
+        const now = estimateServerTime(snapshot, monotonicNow);
+        const hours = Array.from({length: 24}, (_, index) => `${String(index).padStart(2, "0")}:00`);
+        let hasData = false;
+        const seatSeries = snapshot.seats.map(seat => {
+            const seconds = [...seat.completedSeconds];
+            if (seat.occupiedSince <= now && seat.occupiedSince < snapshot.nextDay) {
+                hasData = true;
+                snapshot.hourRanges.forEach(range => {
+                    const overlap = Math.min(now, range.end) - Math.max(seat.occupiedSince, range.start);
+                    seconds[range.hour] += Math.max(0, overlap) / 1000;
+                });
+            }
+            if (seconds.some(value => value > 0)) hasData = true;
+            return {
+                id: seat.id,
+                name: seat.name,
+                values: seconds.map(value => Math.round(Math.min(3600, value) * 10000 / 3600) / 100)
+            };
+        });
+        return {hours, seatSeries, hasData};
+    }
+
+    function chartSeatFingerprint(seats) {
+        return JSON.stringify(seats
+            .map(seat => {
+                const state = canonicalState(seat);
+                return [seat.id, seat.name, state, state === "OCCUPIED" ? seat.occupiedSince : null];
+            })
+            .sort(([left], [right]) => Number(left) - Number(right)));
+    }
+
     function seatDataFingerprint(seats) {
         return JSON.stringify(seats
             .map(seat => ({
@@ -158,6 +212,10 @@
         shiftIsoDate,
         groupSeatsByFloor,
         buildChartModel,
+        prepareLiveOccupancy,
+        estimateServerTime,
+        buildLiveChartModel,
+        chartSeatFingerprint,
         seatDataFingerprint,
         normalizeHealthState,
         formatLastSeenAge,

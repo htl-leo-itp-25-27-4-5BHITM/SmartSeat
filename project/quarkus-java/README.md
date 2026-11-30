@@ -28,7 +28,7 @@ The related backend settings use ISO-8601 durations:
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `smartseat.sensor.accept-flat-motion` | `true` | Enable the exact flat-motion compatibility branch |
+| `smartseat.sensor.accept-flat-motion` | `false` | Enable the exact flat-motion compatibility branch |
 | `smartseat.sensor.online-threshold` | `PT20S` | Maximum age reported as `ONLINE` |
 | `smartseat.sensor.offline-threshold` | `PT35S` | Age above which a sensor is `OFFLINE` |
 | `smartseat.sensor.device-liveness-interval` | `PT10S` | Deployed firmware `LIVENESS_INTERVAL_MS` |
@@ -141,3 +141,18 @@ Create your first JPA entity
 Easily start your REST Web Services
 
 [Related guide section...](https://quarkus.io/guides/getting-started-reactive#reactive-jax-rs-resources)
+
+## Live occupancy chart
+
+`GET /api/dashboard/history/occupancy/live` returns the application-local
+`date` and `timeZone`, the server instant `asOf`, and the next application's
+midnight as `nextDay`. The `hourRanges` use absolute instants and local hour
+numbers (0 to 23). A clock change can skip or repeat a local hour. Each seat
+includes its ID, name, nullable `occupiedSince`, and a 24-element
+`completedSeconds` array indexed by local hour. Active starts and completed
+buckets come from one committed database snapshot. The date-based
+`GET /api/dashboard/history/occupancy/{date}` still returns completed
+occupancy only and returns an empty array when the date has no data.
+
+The public chart refreshes its live data on meaningful seat WebSocket changes
+and advances elapsed active utilization in the browser every five seconds.

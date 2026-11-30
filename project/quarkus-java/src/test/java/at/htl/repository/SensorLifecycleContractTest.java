@@ -7,6 +7,7 @@ import at.htl.sockets.SeatWebSocket;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.smallrye.reactive.messaging.mqtt.MqttMessage;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -40,7 +41,7 @@ class SensorLifecycleContractTest {
         service.sensorHealthService = health;
         healthConfig.acceptFlatMotion = true;
         service.sensorHealthConfig = healthConfig;
-        when(em.find(Seat.class, 1L)).thenReturn(seat);
+        when(em.find(Seat.class, 1L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(seat);
         when(em.find(Duration.class, 1)).thenReturn(new Duration(35));
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
     }
@@ -128,7 +129,7 @@ class SensorLifecycleContractTest {
     @Test
     void heartbeatAndHealthAgeNeverMutateOccupancyOrHistory() {
         at(0);
-        when(em.find(Seat.class, 1L)).thenReturn(seat);
+        when(em.find(Seat.class, 1L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(seat);
         heartbeat();
         assertTrue(seat.getStatus());
         assertNull(seat.getOccupiedSince());

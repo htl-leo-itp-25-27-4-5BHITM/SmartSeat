@@ -5,7 +5,11 @@ const {
     formatElapsed,
     shiftIsoDate,
     groupSeatsByFloor,
-    buildChartModel
+    buildChartModel,
+    buildLiveChartModel,
+    prepareLiveOccupancy,
+    estimateServerTime,
+    chartSeatFingerprint
 } = globalThis.SmartSeatLogic;
 
 const views = new Map(
@@ -22,6 +26,7 @@ const occupiedInfo = document.getElementById("occupied-info");
 const chartDateLabel = document.getElementById("chart-date-label");
 const previousDateButton = document.getElementById("previous-date");
 const nextDateButton = document.getElementById("next-date");
+const chartLiveStatus = document.getElementById("chart-live-status");
 const chartMessage = document.getElementById("chart-message");
 const chartContent = document.getElementById("chart-content");
 const chartValuesAccessible = document.getElementById("chart-values-accessible");
@@ -33,10 +38,16 @@ let selectedSeatId = null;
 let activeView = "map";
 let previousFreeCount = null;
 let occupancyChart = null;
-let loadedChartKey = null;
-let catalogSignature = "";
+let chartRequest = null;
 let chartRequestCount = 0;
-let selectedChartDate = localIsoDate();
+let selectedChartDate = null;
+let renderedChartDate = null;
+let followingToday = true;
+let liveOccupancy = null;
+let liveSynchronized = false;
+let seatSocketReady = false;
+let seatFingerprint = null;
+let rolloverTimer;
 
 function seatAccessibleText(seat) {
     const state = canonicalState(seat);
@@ -95,7 +106,7 @@ function renderFloorMaps() {
         title.textContent = displayFloor(floor);
         const count = document.createElement("p");
         count.className = "floor-count";
-        count.textContent = `${freeCount} ${freeCount === 1 ? "Sitzplatz" : "Sitzplätze"} frei`;
+        count.textContent = `${freeCount} ${freeCount === 1 ? "Koje" : "Kojen"} frei`;
         header.append(title, count);
         const map = document.createElement("div");
         map.className = "floor-map";
@@ -104,7 +115,7 @@ function renderFloorMaps() {
         if (floorSeats.length === 0) {
             const empty = document.createElement("p");
             empty.className = "map-empty";
-            empty.textContent = "Keine Sitzplätze auf diesem Stockwerk.";
+            empty.textContent = "Keine Kojen auf diesem Stockwerk.";
             map.append(empty);
         }
         panel.append(header, map);
@@ -160,8 +171,8 @@ function announceFreeCount() {
     const count = seatsData.filter(seat => canonicalState(seat) === "FREE").length;
     if (previousFreeCount !== null && previousFreeCount !== count) {
         occupiedInfo.textContent = count === 0
-            ? "Alle Sitzplätze sind belegt."
-            : `${count} ${count === 1 ? "Sitzplatz ist" : "Sitzplätze sind"} frei.`;
+            ? "Alle Kojen sind belegt."
+            : `${count} ${count === 1 ? "Koje ist" : "Kojen sind"} frei.`;
         occupiedInfo.classList.add("visible");
         window.setTimeout(() => occupiedInfo.classList.remove("visible"), 1800);
     }
@@ -169,20 +180,20 @@ function announceFreeCount() {
 }
 
 function renderSnapshot(seats) {
-    const previousById = new Map(seatsData.map(seat => [Number(seat.id), seat]));
     seatsData = Array.isArray(seats) ? seats : [seats];
     renderFloorMaps();
     renderList();
     announceFreeCount();
     if (selectedSeatId !== null) showSeatDetails(selectedSeatId);
-    const nextSignature = seatsData.map(seat => `${seat.id}:${seat.name}`).join("|");
-    const analyticsChanged = seatsData.some(seat => {
-        const previous = previousById.get(Number(seat.id));
-        return previous && (previous.name !== seat.name ||
-            (canonicalState(previous) === "OCCUPIED" && canonicalState(seat) === "FREE"));
-    });
-    if (analyticsChanged && activeView === "chart") loadChart(true);
-    catalogSignature = nextSignature;
+
+    const fingerprint = chartSeatFingerprint(seatsData);
+    const changed = fingerprint !== seatFingerprint;
+    seatFingerprint = fingerprint;
+    if (changed && activeView === "chart" && followingToday) {
+        liveSynchronized = false;
+        if (chartRequest) chartRequest.superseded = true;
+        loadChart();
+    }
 }
 
 function activateView(viewName) {
@@ -195,13 +206,35 @@ function activateView(viewName) {
         button.setAttribute("aria-pressed", String(active));
         panel.hidden = !active;
     });
-    if (viewName === "chart") loadChart(changed);
+    if (viewName === "chart" && (changed || (followingToday && !liveSynchronized))) {
+        followApplicationDay();
+        loadChart();
+    } else if (changed) {
+        cancelChartRequest();
+        liveSynchronized = false;
+    }
 }
 
 views.forEach(({button}, name) => button.addEventListener("click", () => activateView(name)));
 
-function localIsoDate(date = new Date()) {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+function applicationDate() {
+    if (!liveOccupancy) return null;
+    const estimatedTime = estimateServerTime(liveOccupancy, performance.now());
+    if (estimatedTime < liveOccupancy.nextDay) return liveOccupancy.date;
+    const parts = new Intl.DateTimeFormat("en", {
+        timeZone: liveOccupancy.timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(estimatedTime);
+    const value = type => parts.find(part => part.type === type).value;
+    return `${value("year")}-${value("month")}-${value("day")}`;
+}
+
+function followApplicationDay() {
+    if (followingToday && applicationDate() !== selectedChartDate) {
+        selectChartDate(applicationDate());
+    }
 }
 
 function renderAccessibleChartValues(hours, seatSeries) {
@@ -218,86 +251,168 @@ function renderAccessibleChartValues(hours, seatSeries) {
     chartValuesAccessible.append(heading, list);
 }
 
-async function loadChart(force = false) {
-    const date = selectedChartDate;
-    const requestKey = `${date}:${catalogSignature}`;
-    if (!force && loadedChartKey === requestKey) return;
-    try {
-        chartRequestCount += 1;
-        document.getElementById("chart-view").dataset.requestCount = String(chartRequestCount);
-        const response = await fetch(`/api/dashboard/history/occupancy/${date}`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        loadedChartKey = requestKey;
-        if (!Array.isArray(data) || data.length === 0 || !data.some(item => Number(item.occupancy) > 0)) {
-            chartMessage.hidden = false;
-            chartContent.hidden = true;
-            if (occupancyChart) {
-                occupancyChart.destroy();
-                occupancyChart = null;
-            }
-            chartValuesAccessible.replaceChildren();
-            return;
-        }
+function showChartMessage(message) {
+    chartMessage.textContent = message;
+    chartMessage.hidden = false;
+    chartContent.hidden = true;
+    chartValuesAccessible.replaceChildren();
+}
 
-        const {hours, seatSeries} = buildChartModel(data);
+function setLiveChartStatus(message) {
+    if (chartLiveStatus.textContent !== message) chartLiveStatus.textContent = message;
+    chartLiveStatus.hidden = !message;
+}
 
-        renderAccessibleChartValues(hours, seatSeries);
-        chartMessage.hidden = true;
-        chartContent.hidden = false;
-        if (typeof Chart === "undefined") return;
-        if (occupancyChart) occupancyChart.destroy();
-        const colors = ["#ff7675", "#74b9ff", "#55efc4", "#ffeaa7", "#a29bfe", "#fd79a8", "#81ecec"];
-        occupancyChart = new Chart(document.getElementById("myChart"), {
-            type: "line",
-            data: {
-                labels: hours,
-                datasets: seatSeries.map((series, index) => ({
-                    label: series.name,
-                    data: series.values,
-                    borderColor: colors[index % colors.length],
-                    backgroundColor: colors[index % colors.length],
-                    tension: 0.25,
-                    pointRadius: 3,
-                    pointHoverRadius: 6,
-                    pointHitRadius: 12
-                }))
+function renderChart(model) {
+    renderedChartDate = selectedChartDate;
+    if (!model.hasData) {
+        showChartMessage("Für dieses Datum sind keine Auslastungsdaten vorhanden.");
+        return;
+    }
+
+    const {hours, seatSeries} = model;
+    renderAccessibleChartValues(hours, seatSeries);
+    chartMessage.hidden = true;
+    chartContent.hidden = false;
+    if (typeof Chart === "undefined") return;
+
+    const colors = ["#ff7675", "#74b9ff", "#55efc4", "#ffeaa7", "#a29bfe", "#fd79a8", "#81ecec"];
+    const previousDatasets = new Map(occupancyChart?.data.datasets.map(dataset => [dataset.seatId, dataset]));
+    const datasets = seatSeries.map((series, index) => {
+        const dataset = previousDatasets.get(series.id) ?? {
+            seatId: series.id,
+            borderColor: colors[index % colors.length],
+            backgroundColor: colors[index % colors.length],
+            tension: 0.25,
+            pointRadius: 3,
+            pointHoverRadius: 6,
+            pointHitRadius: 12
+        };
+        dataset.label = series.name;
+        dataset.data = series.values;
+        return dataset;
+    });
+    if (occupancyChart) {
+        occupancyChart.data.labels = hours;
+        occupancyChart.data.datasets = datasets;
+        occupancyChart.update("none");
+        return;
+    }
+
+    occupancyChart = new Chart(document.getElementById("myChart"), {
+        type: "line",
+        data: {
+            labels: hours,
+            datasets
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {mode: "index", intersect: false},
+            plugins: {
+                title: {display: true, text: "Belegte Zeit je Stunde", color: "#ffffff"},
+                legend: {labels: {color: "#ffffff"}},
+                tooltip: {mode: "index", intersect: false}
             },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {mode: "index", intersect: false},
-                plugins: {
-                    title: {display: true, text: "Belegte Zeit je Sitzplatz-Stunde", color: "#ffffff"},
-                    legend: {labels: {color: "#ffffff"}},
-                    tooltip: {mode: "index", intersect: false}
+            scales: {
+                x: {
+                    title: {display: true, text: "Uhrzeit", color: "#ffffff"},
+                    ticks: {color: "#ffffff"},
+                    grid: {color: "rgba(255,255,255,0.12)"}
                 },
-                scales: {
-                    x: {
-                        title: {display: true, text: "Uhrzeit", color: "#ffffff"},
-                        ticks: {color: "#ffffff"},
-                        grid: {color: "rgba(255,255,255,0.12)"}
-                    },
-                    y: {
-                        beginAtZero: true,
-                        min: 0,
-                        max: 100,
-                        title: {display: true, text: "Auslastung – belegte Zeit (%)", color: "#ffffff"},
-                        ticks: {color: "#ffffff", callback: value => `${value} %`},
-                        grid: {color: "rgba(255,255,255,0.12)"}
-                    }
+                y: {
+                    beginAtZero: true,
+                    min: 0,
+                    max: 100,
+                    title: {display: true, text: "Auslastung – belegte Zeit (%)", color: "#ffffff"},
+                    ticks: {color: "#ffffff", callback: value => `${value} %`},
+                    grid: {color: "rgba(255,255,255,0.12)"}
                 }
             }
+        }
+    });
+}
+
+function cancelChartRequest() {
+    chartRequest?.controller.abort();
+    chartRequest = null;
+}
+
+function scheduleDayRollover() {
+    window.clearTimeout(rolloverTimer);
+    const remaining = liveOccupancy.nextDay - estimateServerTime(liveOccupancy, performance.now());
+    rolloverTimer = window.setTimeout(() => {
+        if (!followingToday) return;
+        followApplicationDay();
+        if (activeView === "chart") loadChart();
+    }, Math.max(0, Math.ceil(remaining)));
+}
+
+async function loadChart() {
+    if (activeView !== "chart" || chartRequest) return;
+
+    const live = followingToday;
+    if (live) {
+        liveSynchronized = false;
+        setLiveChartStatus(seatSocketReady ? "Live-Daten werden synchronisiert …" : "Live-Updates pausiert");
+        if (!seatSocketReady && liveOccupancy) return;
+    }
+    const request = {controller: new AbortController(), superseded: false};
+    chartRequest = request;
+    try {
+        chartRequestCount += 1;
+        views.get("chart").panel.dataset.requestCount = String(chartRequestCount);
+        const date = live ? "live" : selectedChartDate;
+        const response = await fetch(`/api/dashboard/history/occupancy/${date}`, {
+            signal: request.controller.signal,
+            cache: "no-store"
         });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (chartRequest !== request || request.superseded) return;
+
+        if (live) {
+            liveOccupancy = prepareLiveOccupancy(data, performance.now());
+            selectedChartDate = liveOccupancy.date;
+            renderSelectedChartDate();
+            renderChart(buildLiveChartModel(liveOccupancy, performance.now()));
+            liveSynchronized = seatSocketReady;
+            setLiveChartStatus(liveSynchronized ? "Live" : "Live-Updates pausiert");
+            scheduleDayRollover();
+        } else {
+            const model = buildChartModel(data);
+            renderChart({...model, hasData: model.seatSeries.some(series => series.values.some(value => value > 0))});
+        }
     } catch (error) {
+        if (chartRequest !== request || request.superseded) return;
         console.error("Auslastung konnte nicht geladen werden", error);
-        chartContent.hidden = true;
-        chartMessage.hidden = false;
-        chartMessage.textContent = "Die Auslastungsdaten konnten nicht geladen werden.";
+        if (live) setLiveChartStatus("Live-Updates pausiert");
+        if (renderedChartDate !== selectedChartDate || renderedChartDate === null) {
+            showChartMessage("Die Auslastungsdaten konnten nicht geladen werden.");
+        }
+    } finally {
+        if (chartRequest === request) {
+            chartRequest = null;
+            if (request.superseded) loadChart();
+        }
     }
 }
 
+function selectChartDate(date) {
+    if (selectedChartDate !== date) {
+        cancelChartRequest();
+        selectedChartDate = date;
+        renderedChartDate = null;
+        liveSynchronized = false;
+        showChartMessage("Auslastungsdaten werden geladen …");
+    }
+    renderSelectedChartDate();
+}
+
 function renderSelectedChartDate() {
+    previousDateButton.disabled = !selectedChartDate;
+    nextDateButton.disabled = followingToday || !selectedChartDate;
+    if (!selectedChartDate) return;
     const [year, month, day] = selectedChartDate.split("-").map(Number);
     const date = new Date(year, month - 1, day, 12);
     chartDateLabel.dateTime = selectedChartDate;
@@ -310,15 +425,32 @@ function renderSelectedChartDate() {
 }
 
 function changeChartDate(days) {
-    selectedChartDate = shiftIsoDate(selectedChartDate, days);
-    renderSelectedChartDate();
-    loadedChartKey = null;
-    if (activeView === "chart") loadChart(true);
+    if (!selectedChartDate) return;
+    const today = applicationDate();
+    const date = shiftIsoDate(selectedChartDate, days);
+    if (date > today) return;
+    followingToday = date === today;
+    if (!followingToday) setLiveChartStatus("");
+    selectChartDate(date);
+    loadChart();
 }
 
 renderSelectedChartDate();
 previousDateButton.addEventListener("click", () => changeChartDate(-1));
 nextDateButton.addEventListener("click", () => changeChartDate(1));
+
+window.setInterval(() => {
+    if (activeView !== "chart" || document.hidden || !followingToday || !liveSynchronized) return;
+    if (applicationDate() === selectedChartDate) {
+        renderChart(buildLiveChartModel(liveOccupancy, performance.now()));
+    }
+}, 5000);
+
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden || activeView !== "chart" || !followingToday) return;
+    followApplicationDay();
+    if (!liveSynchronized) loadChart();
+});
 
 window.setInterval(() => {
     if (selectedSeatId !== null) showSeatDetails(selectedSeatId);
@@ -332,9 +464,28 @@ window.setInterval(() => {
 }, 1000);
 
 const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-const socket = new WebSocket(`${protocol}://${window.location.host}/ws/seats`);
-socket.onmessage = event => renderSnapshot(JSON.parse(event.data));
-socket.onerror = error => console.error("WebSocket-Fehler", error);
+function connectSeatSocket() {
+    const socket = new WebSocket(`${protocol}://${window.location.host}/ws/seats`);
+    socket.onmessage = event => {
+        const seats = JSON.parse(event.data);
+        if (!Array.isArray(seats)) return;
+        seatSocketReady = true;
+        renderSnapshot(seats);
+    };
+    socket.onclose = () => {
+        seatSocketReady = false;
+        seatFingerprint = null;
+        if (activeView === "chart" && followingToday) {
+            cancelChartRequest();
+            liveSynchronized = false;
+            setLiveChartStatus("Live-Updates pausiert");
+        }
+        window.setTimeout(connectSeatSocket, 2000);
+    };
+    socket.onerror = error => console.error("WebSocket-Fehler", error);
+}
+
+connectSeatSocket();
 
 fetch("/api/seat/getFloors")
     .then(response => response.ok ? response.json() : [])

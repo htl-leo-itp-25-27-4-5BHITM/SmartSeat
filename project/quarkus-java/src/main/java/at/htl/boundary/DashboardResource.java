@@ -9,6 +9,7 @@ import at.htl.repository.dto.SeatRenameResult;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.*;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.time.LocalDate;
@@ -114,6 +115,15 @@ public class DashboardResource {
 
         return Response
                 .status((int) status)
+                .build();
+    }
+
+    @GET
+    @Path("/history/occupancy/live")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getLiveOccupancy() {
+        return Response.ok(historyRepository.getLiveOccupancy())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .build();
     }
 

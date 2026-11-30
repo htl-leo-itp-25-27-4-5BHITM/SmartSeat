@@ -12,8 +12,12 @@ import at.htl.repository.dto.SeatTimeAverageDTO;
 import at.htl.sockets.SeatWebSocket;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.TransactionPhase;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
 
 import java.time.Clock;
@@ -21,7 +25,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @ApplicationScoped
@@ -36,6 +42,11 @@ public class SeatRepository {
     @Inject
     Clock clock;
 
+    @Inject
+    Event<SeatChange> seatChanges;
+
+    record SeatChange(Map<Long, Instant> expiredObservations, boolean changed) {}
+
     private final ConcurrentHashMap<Long, Instant> inactiveCheckMap =
             new ConcurrentHashMap<>();
 
@@ -43,7 +54,7 @@ public class SeatRepository {
     @Transactional
     public boolean updateSeatFromSensor(long seatId) {
 
-        Seat seat = em.find(Seat.class, seatId);
+        Seat seat = em.find(Seat.class, seatId, LockModeType.PESSIMISTIC_WRITE);
 
         if (seat == null) {
             return false;
@@ -64,37 +75,41 @@ public class SeatRepository {
         return em.find(Seat.class, seatId) != null;
     }
 
-    @Scheduled(every = "1s")
+    @Scheduled(every = "1s", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @Transactional
     void checkInactiveSeats() {
-
         int durationSeconds = em.find(Duration.class, 1).getSeconds();
-
         Instant now = clock.instant();
-
-        List<Long> seatsToRemove = new ArrayList<>();
+        Map<Long, Instant> expiredObservations = new LinkedHashMap<>();
+        boolean changed = false;
 
         for (var entry : inactiveCheckMap.entrySet()) {
-
             Long seatId = entry.getKey();
             Instant lastSeen = entry.getValue();
-
-            if (!lastSeen.plusSeconds(durationSeconds).isAfter(now)) {
-
-                Seat seat = em.find(Seat.class, seatId);
-
-                if (seat != null && !seat.getStatus()) {
-
-                    completeOccupancy(seat, now);
-                }
-
-                seatsToRemove.add(seatId);
+            if (lastSeen.plusSeconds(durationSeconds).isAfter(now)) {
+                continue;
             }
+
+            Seat seat = em.find(Seat.class, seatId, LockModeType.PESSIMISTIC_WRITE);
+            if (!lastSeen.equals(inactiveCheckMap.get(seatId))) {
+                continue;
+            }
+            if (seat != null && !seat.getStatus()) {
+                completeOccupancy(seat, now);
+                changed = true;
+            }
+            expiredObservations.put(seatId, lastSeen);
         }
 
-        seatsToRemove.forEach(inactiveCheckMap::remove);
+        if (!expiredObservations.isEmpty()) {
+            seatChanges.fire(new SeatChange(expiredObservations, changed));
+        }
+    }
 
-        if (!seatsToRemove.isEmpty()) {
+    @Transactional(Transactional.TxType.REQUIRES_NEW)
+    void publishCommittedChange(@Observes(during = TransactionPhase.AFTER_SUCCESS) SeatChange change) {
+        change.expiredObservations().forEach(inactiveCheckMap::remove);
+        if (change.changed()) {
             ws.broadcastSeatUpdate();
         }
     }
@@ -116,7 +131,7 @@ public class SeatRepository {
 
     @Transactional
     public boolean changeStatus(Long id) {
-        Seat seat = em.find(Seat.class, id);
+        Seat seat = em.find(Seat.class, id, LockModeType.PESSIMISTIC_WRITE);
         if (seat == null) {
             return false;
         }
@@ -124,15 +139,17 @@ public class SeatRepository {
         Instant now = clock.instant();
         boolean becomingFree = !seat.getStatus();
 
+        Instant lastSeen = inactiveCheckMap.get(id);
         if (becomingFree) {
             completeOccupancy(seat, now);
-            inactiveCheckMap.remove(id);
         } else {
             seat.setStatus(false);
             seat.setOccupiedSince(now);
             inactiveCheckMap.put(id, now);
         }
 
+        Map<Long, Instant> expired = becomingFree && lastSeen != null ? Map.of(id, lastSeen) : Map.of();
+        seatChanges.fire(new SeatChange(expired, true));
         return true;
     }
 
@@ -210,7 +227,7 @@ public class SeatRepository {
 
         target.setName(normalizedName);
         em.flush();
-        ws.broadcastSeatUpdate();
+        seatChanges.fire(new SeatChange(Map.of(), true));
         return new SeatRenameResult(SeatRenameResult.Status.SUCCESS, getAllSeats());
     }
 
