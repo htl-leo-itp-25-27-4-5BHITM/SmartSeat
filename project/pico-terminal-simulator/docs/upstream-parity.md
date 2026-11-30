@@ -1,6 +1,6 @@
 # Upstream MQTT parity matrix
 
-The active OpenSpec change `harden-admin-sensor-lifecycle` is the upstream source of truth for this simulator. The initial review used its proposal, design, all four delta specifications, task list, the final firmware controller and host tests, and the backend parser and health configuration. A final parity recheck on 2026-11-24 found no contract revision requiring fixture changes. The upstream change is intentionally not edited here. In particular, its physical-hardware acceptance task 4.3 remains open and cannot be completed by simulator evidence.
+The archived OpenSpec change [`harden-admin-sensor-lifecycle`](../../../openspec/changes/archive/2026-11-30-harden-admin-sensor-lifecycle/) defines the upstream contract used by this simulator. The initial review used its proposal, design, all four delta specifications, task list, the final firmware controller and host tests, and the backend parser and health configuration. A final parity recheck on 2026-11-24 found no contract revision requiring fixture changes. Its physical-hardware acceptance task 4.3 requires a separate run with a Pico and broker.
 
 | Concern | Required simulator parity | Upstream evidence | Simulator fixture/check |
 | --- | --- | --- | --- |

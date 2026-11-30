@@ -23,8 +23,11 @@
 
 ## 4. Migration, documentation, and end-to-end verification
 
+The software requirements are synced. Task 4.3 remains open pending a
+recorded acceptance run with a physical Pico and broker.
+
 - [x] 4.1 Document the envelope and exact flat schemas, liveness and threshold configuration, the invariant `offline >= 3 * liveness + positive safety margin`, backend-first dual-read rollout, green-without-evidence compatibility behavior, runtime-state reset on restart, legacy-traffic observation, retained-message cleanup, optional compatibility disablement, and coordinated rollback; verify all examples match the final firmware and backend configuration names and contain no credentials.
 - [x] 4.2 Run the backend unit/integration suite, firmware host-controller suite, and frontend logic tests and resolve regressions; verify the repository's documented Maven, CMake/CTest, and JavaScript test commands all exit successfully.
-- [x] 4.3 Exercise a real Pico and broker through idle operation, continuous motion, unplugging, Wi-Fi loss, broker restart, reconnect, and mixed old/new rollout; verify broker traces show one `pico-data` channel, strict envelopes, suppressed redundant heartbeats, non-retained QoS delivery, and dashboard transitions within the configured thresholds without changing occupancy directly.
+- [ ] 4.3 Exercise a real Pico and broker through idle operation, continuous motion, unplugging, Wi-Fi loss, broker restart, reconnect, and mixed old/new rollout; verify broker traces show one `pico-data` channel, strict envelopes, suppressed redundant heartbeats, non-retained QoS delivery, and dashboard transitions within the configured thresholds without changing occupancy directly.
 - [x] 4.4 Verify both configured modes, observe legacy-use telemetry during a mixed rollout, optionally disable flat-motion compatibility after all devices are upgraded, and run `openspec validate harden-admin-sensor-lifecycle --strict`; verify dual-read and envelope-only operation as applicable and strict OpenSpec validation before declaring the change complete, while retaining the disabled parser branch for rollback.
 
