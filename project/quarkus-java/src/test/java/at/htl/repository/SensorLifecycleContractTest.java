@@ -6,6 +6,7 @@ import at.htl.model.Seat;
 import at.htl.sockets.SeatWebSocket;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.smallrye.reactive.messaging.mqtt.MqttMessage;
+import jakarta.enterprise.event.Event;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,11 +33,17 @@ class SensorLifecycleContractTest {
     private final Instant start = Instant.parse("2026-10-19T08:00:00Z");
 
     @BeforeEach
+    @SuppressWarnings("unchecked")
     void setup() {
         seat.setId(1L);
         repository.em = em;
         repository.clock = clock;
         repository.ws = mock(SeatWebSocket.class);
+        repository.seatChanges = mock(Event.class);
+        doAnswer(invocation -> {
+            repository.publishCommittedChange(invocation.getArgument(0));
+            return null;
+        }).when(repository.seatChanges).fire(any());
         service.seatRepository = repository;
         service.sensorHealthService = health;
         healthConfig.acceptFlatMotion = true;
@@ -129,7 +136,7 @@ class SensorLifecycleContractTest {
     @Test
     void heartbeatAndHealthAgeNeverMutateOccupancyOrHistory() {
         at(0);
-        when(em.find(Seat.class, 1L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(seat);
+        when(em.find(Seat.class, 1L)).thenReturn(seat);
         heartbeat();
         assertTrue(seat.getStatus());
         assertNull(seat.getOccupiedSince());

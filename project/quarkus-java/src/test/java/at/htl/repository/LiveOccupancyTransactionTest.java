@@ -36,14 +36,18 @@ class LiveOccupancyTransactionTest {
         try {
             repository.changeDuration(0);
             startOccupancy(seatId);
-            QuarkusTransaction.requiringNew().run(() -> {
+            QuarkusTransaction.begin();
+            try {
                 repository.checkInactiveSeats();
-                var concurrentRead = CompletableFuture.supplyAsync(() -> liveSeat(seatId)).join();
+                em.flush();
+                var concurrentRead = CompletableFuture.supplyAsync(() ->
+                        QuarkusTransaction.requiringNew().call(() -> liveSeat(seatId))).join();
                 assertNotNull(concurrentRead.occupiedSince());
                 assertEquals(0, completedSeconds(concurrentRead));
                 verifyNoInteractions(webSocket);
-                QuarkusTransaction.setRollbackOnly();
-            });
+            } finally {
+                QuarkusTransaction.rollback();
+            }
 
             assertNotNull(liveSeat(seatId).occupiedSince());
             verifyNoInteractions(webSocket);
@@ -62,11 +66,13 @@ class LiveOccupancyTransactionTest {
         long seatId = addSeat();
         try {
             startOccupancy(seatId);
-            QuarkusTransaction.requiringNew().run(() -> {
+            QuarkusTransaction.begin();
+            try {
                 assertTrue(repository.changeStatus(seatId));
                 verifyNoInteractions(webSocket);
-                QuarkusTransaction.setRollbackOnly();
-            });
+            } finally {
+                QuarkusTransaction.rollback();
+            }
             assertNotNull(liveSeat(seatId).occupiedSince());
             assertReleasePublishesSavedHistory(seatId);
             assertTrue(repository.changeStatus(seatId));
