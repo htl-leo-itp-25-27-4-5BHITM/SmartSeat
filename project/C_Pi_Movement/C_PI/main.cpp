@@ -33,6 +33,7 @@ struct Publication {
     MessageKind kind = MessageKind::HEARTBEAT;
     PublishPurpose purpose = PublishPurpose::LIVENESS;
     uint32_t session = 0;
+    uint64_t ack_deadline = 0;
 };
 // All controller/client access, including callbacks, is serialized by the lwIP lock.
 static struct {
@@ -49,6 +50,8 @@ static struct {
     uint32_t mqtt_backoff = RETRY_INITIAL_MS;
     uint32_t session = 0;
     bool last_motion = false;
+    bool deferred_motion = false;
+    bool recovering_publish = false;
     Publication publication;
 } app;
 
@@ -59,6 +62,7 @@ static void clear_session() {
     ++app.session;
     app.publication = {};
     app.last_motion = false;
+    app.deferred_motion = false;
     app.next_sample = app.next_refresh = app.next_liveness = 0;
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false);
 }
@@ -78,18 +82,24 @@ static void retry(Layer layer, const char* reason) {
 }
 
 static void published(void* arg, err_t error) {
+    uint64_t now = uptime();
     auto* publication = static_cast<Publication*>(arg);
-    if (app.state != State::ONLINE || !publication->pending || publication->session != app.session) return;
+    if (app.state != State::ONLINE || app.deadline == 0 || !publication->pending
+            || publication->session != app.session || now >= publication->ack_deadline) return;
     const char* kind = publication->kind == MessageKind::MOTION ? "motion" : "heartbeat";
     int success_level = publication->purpose == PublishPurpose::CONNECTION
                         || publication->purpose == PublishPurpose::MOTION_CHANGE ? 2 : 3;
-    if (error == ERR_OK) log_event(success_level, "MQTT", "Broker acknowledged %s", kind);
-    else log_event(1, "MQTT", "%s acknowledgment failed (%d)", kind, (int)error);
-    publication->pending = false;
-    if (error == ERR_OK) app.next_liveness = uptime() + LIVENESS_INTERVAL_MS;
-    // Defer disconnect until tick(): this callback runs inside lwIP request handling.
-    // A TCP session can still appear connected while broker acknowledgments time out.
-    if (error != ERR_OK) app.deadline = 0;
+    *publication = {};
+    if (error == ERR_OK) {
+        app.recovering_publish = false;
+        app.mqtt_backoff = RETRY_INITIAL_MS;
+        log_event(success_level, "MQTT", "Broker acknowledged %s", kind);
+    } else {
+        // Defer disconnect until tick(): this callback runs inside lwIP request handling.
+        app.recovering_publish = true;
+        app.deadline = 0;
+        log_event(1, "MQTT", "%s acknowledgment failed (%d)", kind, (int)error);
+    }
 }
 
 static void publish_current(MessageKind kind, PublishPurpose purpose) {
@@ -104,15 +114,18 @@ static void publish_current(MessageKind kind, PublishPurpose purpose) {
         log_event(0, "MQTT", "Seat identifier exceeds payload capacity");
         return;
     }
-    app.publication = {true, kind, purpose, app.session};
     err_t error = mqtt_publish(app.client, "pico-data", payload, (u16_t)length,
                                1, 0, published, &app.publication);
+    // The lwIP lock keeps the QoS 1 callback from running before queue acceptance.
+    uint64_t now = uptime();
+    if (kind == MessageKind::MOTION) app.next_refresh = now + MOTION_REFRESH_MS;
     const char* label = kind == MessageKind::MOTION ? "Motion" : "Heartbeat";
     if (error != ERR_OK) {
-        app.publication.pending = false;
-        app.next_liveness = uptime() + RETRY_INITIAL_MS;
+        app.next_liveness = now + RETRY_INITIAL_MS;
         log_event(1, "MQTT", "%s queue rejected (%d); retry scheduled", label, (int)error);
     } else {
+        app.publication = {true, kind, purpose, app.session, now + MQTT_PUBACK_TIMEOUT_MS};
+        app.next_liveness = now + LIVENESS_INTERVAL_MS;
         int level = purpose == PublishPurpose::CONNECTION || purpose == PublishPurpose::MOTION_CHANGE ? 2 : 3;
         log_event(level, "MQTT", "%s queued; awaiting broker acknowledgment", label);
     }
@@ -127,7 +140,7 @@ static void connected(mqtt_client_t* client, void*, mqtt_connection_status_t sta
         return;
     }
     app.state = State::ONLINE;
-    app.mqtt_backoff = RETRY_INITIAL_MS;
+    if (!app.recovering_publish) app.mqtt_backoff = RETRY_INITIAL_MS;
     app.deadline = UINT64_MAX;
     log_event(2, "MQTT", "Connected");
     app.last_motion = gpio_get(18);
@@ -135,10 +148,10 @@ static void connected(mqtt_client_t* client, void*, mqtt_connection_status_t sta
     log_event(2, "SENSOR", "Current input %s", app.last_motion ? "active" : "inactive");
     uint64_t now = uptime();
     app.next_liveness = UINT64_MAX;
-    publish_current(app.last_motion ? MessageKind::MOTION : MessageKind::HEARTBEAT,
-                    PublishPurpose::CONNECTION);
     app.next_refresh = now + MOTION_REFRESH_MS;
     app.next_sample = now + 500;
+    publish_current(app.last_motion ? MessageKind::MOTION : MessageKind::HEARTBEAT,
+                    PublishPurpose::CONNECTION);
 }
 
 static void start_wifi() {
@@ -155,6 +168,33 @@ static void start_mqtt() {
     log_event(2, "MQTT", "Starting connection attempt");
     err_t error = mqtt_client_connect(app.client, &app.address, 1883, connected, nullptr, &app.info);
     if (error != ERR_OK) retry(Layer::MQTT, "Connection start failed");
+}
+
+static void publish_online(uint64_t now) {
+    bool liveness_due = now >= app.next_liveness;
+    bool refresh_due = app.last_motion && now >= app.next_refresh;
+    bool rising = false;
+    if (now >= app.next_sample || (!app.publication.pending && (liveness_due || refresh_due))) {
+        app.next_sample = now + 500;
+        bool motion = gpio_get(18);
+        cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, motion);
+        rising = motion && !app.last_motion;
+        if (motion != app.last_motion) log_event(2, "SENSOR", "Input %s", motion ? "active" : "inactive");
+        app.last_motion = motion;
+    }
+    if (app.publication.pending) {
+        if (rising) app.deferred_motion = true;
+        return;
+    }
+    if (rising || app.deferred_motion) {
+        app.deferred_motion = false;
+        publish_current(MessageKind::MOTION, PublishPurpose::MOTION_CHANGE);
+    } else if (app.last_motion && now >= app.next_refresh) {
+        publish_current(MessageKind::MOTION, PublishPurpose::MOTION_REFRESH);
+    } else if (liveness_due) {
+        publish_current(app.last_motion ? MessageKind::MOTION : MessageKind::HEARTBEAT,
+                        PublishPurpose::LIVENESS);
+    }
 }
 
 static void tick() {
@@ -177,27 +217,12 @@ static void tick() {
         if (now >= app.deadline) retry(Layer::MQTT, "Connection failed or deadline expired");
     } else if (app.deadline == 0 || !mqtt_client_is_connected(app.client)) {
         retry(Layer::MQTT, "Session lost");
-    } else if (now >= app.next_sample) {
-        app.next_sample = now + 500;
-        bool motion = gpio_get(18);
-        cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, motion);
-        bool rising = motion && !app.last_motion;
-        if (motion != app.last_motion) log_event(2, "SENSOR", "Input %s", motion ? "active" : "inactive");
-        app.last_motion = motion;
-        bool refresh_due = motion && now >= app.next_refresh;
-        bool liveness_due = now >= app.next_liveness;
-        if (!app.publication.pending && (rising || refresh_due || (motion && liveness_due))) {
-            PublishPurpose purpose = rising ? PublishPurpose::MOTION_CHANGE
-                    : refresh_due ? PublishPurpose::MOTION_REFRESH : PublishPurpose::LIVENESS;
-            publish_current(MessageKind::MOTION, purpose);
-        }
-        if (rising || refresh_due) {
-            app.next_refresh = now + MOTION_REFRESH_MS;
-        }
-    }
-    if (app.state == State::ONLINE && !app.publication.pending && now >= app.next_liveness) {
-        publish_current(app.last_motion ? MessageKind::MOTION : MessageKind::HEARTBEAT,
-                        PublishPurpose::LIVENESS);
+    } else if (app.publication.pending && now >= app.publication.ack_deadline) {
+        app.recovering_publish = true;
+        retry(Layer::MQTT, app.publication.kind == MessageKind::MOTION
+              ? "motion acknowledgment timeout" : "heartbeat acknowledgment timeout");
+    } else {
+        publish_online(now);
     }
 }
 

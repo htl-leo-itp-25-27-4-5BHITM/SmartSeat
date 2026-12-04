@@ -243,9 +243,13 @@ static void failed_queue_does_not_replay_after_motion_ends() {
     step(app.next_sample);
     CHECK(!app.publication.pending && fake::sent.size() == 1);
     CHECK(captured.find("Motion queue rejected") != std::string::npos);
-    fake::motion = false;
+    auto retry_at = app.next_liveness;
+    CHECK(retry_at == fake::now + RETRY_INITIAL_MS);
     fake::publish_error = ERR_OK;
-    step(app.next_refresh);
+    step(retry_at - 1);
+    CHECK(fake::sent.size() == 1 && app.next_sample > retry_at);
+    fake::motion = false;
+    step(retry_at);
     CHECK(fake::sent.size() == 2);
     CHECK(fake::sent.back().payload.find("heartbeat") != std::string::npos);
     ack();
@@ -256,7 +260,7 @@ static void failed_queue_does_not_replay_after_motion_ends() {
 static void failed_ack_and_bounded_inflight() {
     online(true);
     CHECK(fake::sent.size() == 1 && app.publication.pending);
-    step(app.next_refresh);
+    step(app.publication.ack_deadline - 1);
     CHECK(fake::sent.size() == 1); // No second payload while an ack is outstanding.
     ack(ERR_TIMEOUT);
     CHECK(!app.publication.pending && app.state == State::ONLINE);
@@ -277,6 +281,88 @@ static void failed_ack_and_bounded_inflight() {
     step(app.next_sample);
     CHECK(fake::sent.size() == 3);
 }
+static void ack_deadline_boundary() {
+    for (uint64_t elapsed : {4999, 5000, 5001}) {
+        online();
+        const auto due = app.publication.ack_deadline;
+        const auto liveness = app.next_liveness;
+        CHECK(due == fake::now + 5000);
+        fake::now += elapsed;
+        ack();
+        CHECK(app.next_liveness == liveness);
+        if (fake::now < due) {
+            CHECK(!app.publication.pending);
+            CHECK(captured.find("Broker acknowledged heartbeat") != std::string::npos);
+            step(due);
+            CHECK(app.state == State::ONLINE && fake::disconnects == 0);
+        } else {
+            CHECK(app.publication.pending);
+            CHECK(captured.find("Broker acknowledged heartbeat") == std::string::npos);
+            step(fake::now);
+            CHECK(app.state == State::RETRY_WAIT);
+            CHECK(captured.find("heartbeat acknowledgment timeout") != std::string::npos);
+        }
+    }
+}
+static void missing_ack_reconnects_with_current_input() {
+    for (bool motion : {false, true}) {
+        online(motion);
+        const auto due = app.publication.ack_deadline;
+        const auto old_session = app.session;
+        step(due - 1);
+        CHECK(fake::client.connected && fake::disconnects == 0);
+        CHECK(fake::request != nullptr && fake::sent.size() == 1);
+        fake::motion = !motion;
+        step(due + 25);
+        CHECK(app.state == State::RETRY_WAIT && app.retry == Layer::MQTT);
+        CHECK(fake::disconnects == 1 && fake::request == nullptr);
+        CHECK(!app.publication.pending && app.session != old_session);
+        const std::string timeout = motion ? "motion acknowledgment timeout" : "heartbeat acknowledgment timeout";
+        const auto first_log = captured.find(timeout);
+        CHECK(first_log != std::string::npos);
+        step(app.deadline - 1);
+        CHECK(fake::sent.size() == 1 && fake::mqtt_attempts == 1);
+        step(app.deadline);
+        connection(MQTT_CONNECT_ACCEPTED);
+        CHECK(fake::wifi_attempts == 1 && fake::sent.size() == 2);
+        CHECK(fake::sent.back().payload.find(motion ? "heartbeat" : "motion") != std::string::npos);
+        CHECK(captured.find(timeout, first_log + timeout.size()) == std::string::npos);
+        ack();
+    }
+}
+static void repeated_publication_failures_increase_backoff_until_ack() {
+    online();
+    uint32_t expected = RETRY_INITIAL_MS;
+    for (int failure = 0; failure < 8; ++failure) {
+        CHECK(app.mqtt_backoff == expected);
+        if (failure % 2 == 0) step(app.publication.ack_deadline);
+        else {
+            ack(ERR_TIMEOUT);
+            step(fake::now + 50);
+        }
+        CHECK(app.state == State::RETRY_WAIT && app.retry == Layer::MQTT);
+        const auto delay = app.deadline - fake::now;
+        CHECK(delay >= expected && delay <= RETRY_CAP_MS && delay <= expected + 250);
+        expected = expected > RETRY_CAP_MS / 2 ? RETRY_CAP_MS : expected * 2;
+        if (failure == 0) {
+            fake::wifi = 0;
+            step(app.deadline);
+            CHECK(app.state == State::WIFI_CONNECTING);
+            fake::wifi = CYW43_LINK_UP;
+            step(fake::now + 50);
+        } else {
+            step(app.deadline);
+        }
+        connection(MQTT_CONNECT_ACCEPTED);
+    }
+    CHECK(app.mqtt_backoff == RETRY_CAP_MS);
+    ack();
+    CHECK(app.mqtt_backoff == RETRY_INITIAL_MS);
+    step(app.next_liveness);
+    step(app.publication.ack_deadline);
+    CHECK(app.deadline - fake::now >= RETRY_INITIAL_MS);
+    CHECK(app.deadline - fake::now <= RETRY_INITIAL_MS + 250);
+}
 static void disconnect_cancels_callbacks_and_stale_outcomes() {
     online(true);
     Publication old_context = app.publication;
@@ -291,9 +377,12 @@ static void disconnect_cancels_callbacks_and_stale_outcomes() {
     fake::wifi = CYW43_LINK_UP;
     step(fake::now + 50);
     connection(MQTT_CONNECT_ACCEPTED);
+    CHECK(fake::now < old_context.ack_deadline);
+    const auto new_deadline = app.publication.ack_deadline;
     auto logs = captured;
     locked([&] { published(&old_context, ERR_OK); });
     CHECK(captured == logs && app.publication.pending);
+    CHECK(app.publication.ack_deadline == new_deadline);
     CHECK(fake::sent.size() == 2);
 }
 static void repeated_mqtt_recovery_reuses_client() {
@@ -313,8 +402,11 @@ static void repeated_mqtt_recovery_reuses_client() {
 static void idle_cadence_and_motion_suppresses_heartbeat() {
     online(false);
     CHECK(fake::sent.size() == 1 && fake::sent.back().payload.find("heartbeat") != std::string::npos);
+    const auto accepted_at = fake::now;
+    fake::now = accepted_at + 4000;
     ack();
     uint64_t deadline = app.next_liveness;
+    CHECK(deadline == accepted_at + LIVENESS_INTERVAL_MS);
     step(deadline - 1);
     CHECK(fake::sent.size() == 1);
     step(deadline);
@@ -328,7 +420,72 @@ static void idle_cadence_and_motion_suppresses_heartbeat() {
     deadline = app.next_liveness;
     app.next_refresh = deadline;
     step(deadline);
+    CHECK(fake::sent.size() == 4);
     CHECK(fake::sent.back().payload.find("motion") != std::string::npos);
+}
+static void busy_slot_delays_due_liveness() {
+    online();
+    app.next_liveness = fake::now + 1000; // Model a configured interval shorter than the ACK deadline.
+    step(app.next_liveness);
+    CHECK(app.publication.pending && fake::sent.size() == 1);
+    fake::now += 100;
+    CHECK(fake::now < app.next_sample);
+    ack();
+    step(fake::now);
+    CHECK(fake::sent.size() == 2 && fake::sent.back().payload.find("heartbeat") != std::string::npos);
+}
+static void sampled_motion_starts_are_coalesced_and_prioritized() {
+    online();
+    for (bool motion : {true, false, true, false}) {
+        fake::motion = motion;
+        step(app.next_sample);
+    }
+    CHECK(fake::sent.size() == 1);
+    app.next_liveness = fake::now;
+    ack();
+    step(fake::now + 50);
+    CHECK(fake::sent.size() == 2 && fake::sent.back().payload.find("motion") != std::string::npos);
+    ack();
+    step(app.next_refresh);
+    CHECK(fake::sent.size() == 2); // Idle refresh does not repeat the deferred motion.
+}
+static void rejected_deferred_motion_retries_with_current_input() {
+    online();
+    fake::motion = true;
+    step(app.next_sample);
+    fake::motion = false;
+    step(app.next_sample);
+    ack();
+    fake::publish_error = ERR_MEM;
+    step(fake::now + 50);
+    CHECK(fake::now < app.next_sample);
+    CHECK(fake::sent.size() == 1 && !app.publication.pending);
+    CHECK(captured.find("Motion queue rejected") != std::string::npos);
+    CHECK(app.next_liveness == fake::now + RETRY_INITIAL_MS);
+    fake::publish_error = ERR_OK;
+    step(app.next_liveness);
+    CHECK(fake::sent.size() == 2 && fake::sent.back().payload.find("heartbeat") != std::string::npos);
+}
+static void deferred_motion_is_discarded_on_session_loss() {
+    for (bool timeout : {false, true}) {
+        online();
+        fake::motion = true;
+        step(app.next_sample);
+        fake::motion = false;
+        step(app.next_sample);
+        if (timeout) step(app.publication.ack_deadline);
+        else {
+            connection(MQTT_CONNECT_DISCONNECTED);
+            step(fake::now + 50);
+        }
+        CHECK(app.state == State::RETRY_WAIT && fake::sent.size() == 1);
+        step(app.deadline);
+        connection(MQTT_CONNECT_ACCEPTED);
+        CHECK(fake::sent.size() == 2 && fake::sent.back().payload.find("heartbeat") != std::string::npos);
+        ack();
+        step(fake::now + 50);
+        CHECK(fake::sent.size() == 2);
+    }
 }
 static void logging_levels_and_secrets() {
     online(true);
@@ -364,9 +521,16 @@ int main() {
         {"wifi loss during mqtt acceptance", wifi_loss_during_mqtt_attempt_recovers_wifi_first},
         {"queue failure uses fresh input", failed_queue_does_not_replay_after_motion_ends},
         {"ack failure and bounded inflight", failed_ack_and_bounded_inflight},
+        {"five-second acknowledgment boundary", ack_deadline_boundary},
+        {"missing acknowledgment recovers current input", missing_ack_reconnects_with_current_input},
+        {"publication failures preserve backoff", repeated_publication_failures_increase_backoff_until_ack},
         {"callback cleanup and stale session", disconnect_cancels_callbacks_and_stale_outcomes},
         {"100 recoveries reuse one client", repeated_mqtt_recovery_reuses_client},
         {"idle cadence and motion priority", idle_cadence_and_motion_suppresses_heartbeat},
+        {"busy slot delays a due liveness attempt", busy_slot_delays_due_liveness},
+        {"sampled motion starts coalesce before liveness", sampled_motion_starts_are_coalesced_and_prioritized},
+        {"deferred motion rejection retries with current input", rejected_deferred_motion_retries_with_current_input},
+        {"deferred motion is discarded on session loss", deferred_motion_is_discarded_on_session_loss},
         {"quiet info and detailed debug", logging_levels_and_secrets},
     };
     int failures = 0;

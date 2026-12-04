@@ -23,6 +23,8 @@
 #ifndef LOG_LEVEL
 #define LOG_LEVEL 2 // 0 ERROR, 1 WARN, 2 INFO, 3 DEBUG
 #endif
+static constexpr unsigned MQTT_PUBACK_TIMEOUT_MS = 5000;
+
 static_assert(MOTION_REFRESH_MS > 0 && LIVENESS_INTERVAL_MS > 0
               && WIFI_ATTEMPT_MS > 0 && MQTT_ATTEMPT_MS > 0);
 static_assert(RETRY_INITIAL_MS > 0 && RETRY_CAP_MS >= RETRY_INITIAL_MS);
