@@ -196,7 +196,3 @@ test("dashboard uses one socket, gates analytics, and exposes a narrow viewport 
     assert.match(css, /@media \(max-width: 680px\)/);
     assert.match(css, /\.sensor-health-list \{ overflow: visible; \}/);
 });
-
-test("temporary required-check failure", () => {
-    throw new Error("Intentional failure for the branch protection rehearsal");
-});

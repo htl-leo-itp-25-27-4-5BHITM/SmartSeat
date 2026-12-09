@@ -2,7 +2,7 @@
 
 ## 1. Pull-request validation
 
-- [ ] 1.1 Run the existing Maven, CTest, simulator matrix, and Mosquitto checks on pull requests and on `main`. Add the Node frontend suite and pinned `openspec validate --all --strict --no-interactive`. Verify that a failing check blocks a test pull request and that pull-request jobs run without production credentials.
+- [x] 1.1 Run the existing Maven, CTest, simulator matrix, and Mosquitto checks on pull requests and on `main`. Add the Node frontend suite and pinned `openspec validate --all --strict --no-interactive`. Verify that a failing check blocks a test pull request and that pull-request jobs run without production credentials.
 - [x] 1.2 Add the Pico 2 W SDK compile check for changes to firmware inputs, using the supported SDK and fixture configuration. Verify a firmware build, retain the existing host test variants, and keep physical Pico acceptance trackable in its own change.
 
 ## 2. Production database and runtime
