@@ -49,6 +49,8 @@ Production seat catalog, configuration, active occupancy information, accounts, 
 ### Requirement: Externalized configuration and secrets
 Database, MQTT, network, logging, and authentication settings SHALL be supplied through deployment configuration. Production credentials SHALL be provided through secret references, and reusable production credentials SHALL be absent from committed configuration, release images, and pipeline output.
 
+The external MQTT broker operator manages the broker's accounts and credential lifecycle. SmartSeat SHALL use the provisioned broker credential through a secret reference and verify the production subscription.
+
 #### Scenario: Missing required secret
 - **WHEN** a required production credential is absent
 - **THEN** the affected component fails readiness with a diagnostic that does not reveal another secret

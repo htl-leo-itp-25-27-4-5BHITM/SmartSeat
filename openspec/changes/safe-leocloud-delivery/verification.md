@@ -56,8 +56,9 @@ without changing occupancy or the verified history baseline.
 
 The app and migrator use separate new PostgreSQL credentials. The legacy
 database owner's password was rotated. The old password was rejected and the
-replacement worked. The existing MQTT credentials were moved to a Secret with
-operator approval. Broker credential rotation remains open.
+replacement worked. The external broker operator owns the MQTT credential
+lifecycle. SmartSeat moved the existing broker credentials to a Kubernetes
+Secret and verified the production subscription and Seat 2 heartbeat.
 
 The supervised executor verified the production release. The runner has no
 approved external route to its ClusterIP service. A delivery-token request
