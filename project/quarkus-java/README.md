@@ -76,28 +76,47 @@ You can run your application in dev mode that enables live coding using:
 ./mvnw quarkus:dev
 ```
 
-> **_NOTE:_**  Quarkus now ships with a Dev UI, which is available in dev mode only at <http://localhost:8080/q/dev/>.
+Dev mode uses a disposable H2 database and a demo catalog. Set
+`SMARTSEAT_DEV_MQTT_ENABLED=true` and supply the MQTT settings below to test a broker
+connection in dev mode. The Dev UI is available at <http://localhost:8080/q/dev/>.
 
 ## Packaging and running the application
 
-The application can be packaged using:
+Build the production JAR with `./mvnw verify`. Run it with
+`java -jar target/quarkus-java-1.0-SNAPSHOT-runner.jar` after migrating the PostgreSQL
+database. The production process validates the schema and rejects the synthetic-history
+endpoint.
 
-```shell script
-./mvnw package
-```
+| Runtime environment variable | Value |
+| --- | --- |
+| `SMARTSEAT_DB_URL` | PostgreSQL JDBC URL |
+| `SMARTSEAT_DB_USER`, `SMARTSEAT_DB_PASSWORD` | Runtime database role and credential |
+| `SMARTSEAT_MQTT_HOST`, `SMARTSEAT_MQTT_PORT` | Broker host and port. The port defaults to 1883 |
+| `SMARTSEAT_MQTT_USER`, `SMARTSEAT_MQTT_PASSWORD` | Broker subscriber credentials |
 
-It produces the `quarkus-run.jar` file in the `target/quarkus-app/` directory.
-Be aware that it’s not an _über-jar_ as the dependencies are copied into the `target/quarkus-app/lib/` directory.
+## Local production-mode Compose
 
-The application is now runnable using `java -jar target/quarkus-app/quarkus-run.jar`.
+Create an ignored `.env` in this directory with values for
+`SMARTSEAT_LOCAL_DB_ADMIN_PASSWORD`, `SMARTSEAT_MIGRATION_PASSWORD`,
+`SMARTSEAT_DB_PASSWORD`, `SMARTSEAT_MQTT_HOST`, `SMARTSEAT_MQTT_USER`, and
+`SMARTSEAT_MQTT_PASSWORD`. Set `SMARTSEAT_MQTT_PORT` for a broker on a different port.
+On Docker Desktop, use `host.docker.internal` for a broker running on your host.
+Run `docker compose up --build -d app`. PostgreSQL provisions the roles on a fresh
+volume and Compose waits for a successful migration before starting the application.
+An existing database requires the legacy migration steps in the
+[delivery runbook](../../deployment/leocloud/README.md).
 
-If you want to build an _über-jar_, execute the following command:
+## Health and occupancy recovery
 
-```shell script
-./mvnw package -Dquarkus.package.jar.type=uber-jar
-```
+`/q/health/live` reports process liveness, `/q/health/ready` verifies database
+readiness, and `/q/health/group/mqtt` reports the status of the MQTT subscription.
+The dashboard and historical reads remain available during broker outages.
 
-The application, packaged as an _über-jar_, is now runnable using `java -jar target/*-runner.jar`.
+An active interval whose last accepted observation is missing or inconsistent
+appears as `UNKNOWN`. Fresh motion starts a new interval and archives the former
+timing in `incomplete_occupancy` for operator review. To resolve it explicitly,
+submit `POST /api/seat/{id}/occupancy` over HTTPS with JSON fields `state`
+(`FREE` or `OCCUPIED`), `username`, and `password` for an existing administrator.
 
 ## Creating a native executable
 

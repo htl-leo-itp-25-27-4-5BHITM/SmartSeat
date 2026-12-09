@@ -9,6 +9,7 @@ import io.smallrye.reactive.messaging.mqtt.MqttMessage;
 import jakarta.enterprise.event.Event;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.TypedQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -49,6 +51,10 @@ class SensorLifecycleContractTest {
         healthConfig.acceptFlatMotion = true;
         service.sensorHealthConfig = healthConfig;
         when(em.find(Seat.class, 1L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(seat);
+        TypedQuery<Long> candidates = mock(TypedQuery.class);
+        when(em.createQuery(anyString(), eq(Long.class))).thenReturn(candidates);
+        when(candidates.setParameter(eq("threshold"), any(Instant.class))).thenReturn(candidates);
+        when(candidates.getResultList()).thenReturn(List.of(1L));
         when(em.find(Duration.class, 1)).thenReturn(new Duration(35));
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
     }

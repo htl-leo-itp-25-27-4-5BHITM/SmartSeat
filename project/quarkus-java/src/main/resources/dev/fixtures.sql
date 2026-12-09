@@ -16,6 +16,3 @@ VALUES
 
 INSERT INTO duration (seconds)
 VALUES (35);
-
-INSERT INTO users (username, password) VALUES ('admin',
-'$2a$10$U2CGyz7osq40XL50dbdkL.MRUIca1RDnnq/k5U6PVFFLKikpmrrcq');

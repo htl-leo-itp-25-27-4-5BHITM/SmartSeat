@@ -16,9 +16,10 @@ public class Seat {
     private String name;
 
     @Column(name = "unoccupied")
-    private boolean status;
+    private Boolean status;
 
     private Instant occupiedSince;
+    private Instant lastAcceptedOccupancy;
 
     private Double mapX;
 
@@ -42,7 +43,7 @@ public class Seat {
 
 
     public boolean getStatus() {
-        return status;
+        return Boolean.TRUE.equals(status);
     }
 
     public void setStatus(boolean status) {
@@ -72,6 +73,26 @@ public class Seat {
 
     public void setOccupiedSince(Instant occupiedSince) {
         this.occupiedSince = occupiedSince;
+    }
+
+    public Instant getLastAcceptedOccupancy() {
+        return lastAcceptedOccupancy;
+    }
+
+    public void setLastAcceptedOccupancy(Instant lastAcceptedOccupancy) {
+        this.lastAcceptedOccupancy = lastAcceptedOccupancy;
+    }
+
+    public boolean hasTrustedOccupancy() {
+        return Boolean.FALSE.equals(status) && occupiedSince != null && lastAcceptedOccupancy != null
+                && !lastAcceptedOccupancy.isBefore(occupiedSince);
+    }
+
+    public String occupancyState() {
+        if (getStatus()) {
+            return "FREE";
+        }
+        return hasTrustedOccupancy() ? "OCCUPIED" : "UNKNOWN";
     }
 
     public Double getMapX() {

@@ -26,9 +26,10 @@ public class PasswordHelper {
             return false;
         }
 
-        return BCrypt.checkpw(
-                plainPassword,
-                hashedPassword
-        );
+        try {
+            return BCrypt.checkpw(plainPassword, hashedPassword);
+        } catch (IllegalArgumentException invalidHash) {
+            return false;
+        }
     }
 }

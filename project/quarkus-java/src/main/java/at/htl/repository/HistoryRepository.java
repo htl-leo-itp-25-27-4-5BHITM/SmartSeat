@@ -6,6 +6,7 @@ import at.htl.repository.dto.HistoryDTO;
 import at.htl.repository.dto.LiveOccupancyDTO;
 import at.htl.repository.dto.SeatOccupancyDTO;
 import at.htl.sockets.SeatWebSocket;
+import io.quarkus.runtime.LaunchMode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -39,7 +40,9 @@ public class HistoryRepository {
     Clock clock;
 
     public long addHistories(HistoryDTO data) {
-
+        if (LaunchMode.current() == LaunchMode.NORMAL) {
+            return 403;
+        }
         if (data == null) {
             return 400;
         }
@@ -103,7 +106,10 @@ public class HistoryRepository {
 
         // One statement sees either the active interval or the committed history after a release.
         List<Tuple> rows = em.createQuery("""
-                select s.id, s.name, s.status, s.occupiedSince, h.endedAt, h.timePassed
+                select s.id, s.name,
+                       case when s.status = false and s.lastAcceptedOccupancy >= s.occupiedSince
+                            then s.occupiedSince else null end,
+                       h.endedAt, h.timePassed
                 from Seat s
                 left join History h on h.seat = s and h.endedAt > :start
                 order by s.id
@@ -116,11 +122,11 @@ public class HistoryRepository {
             long id = row.get(0, Long.class);
             var seat = seats.computeIfAbsent(id, ignored -> new LiveOccupancyDTO.Seat(
                     id, row.get(1, String.class),
-                    row.get(2, Boolean.class) ? null : row.get(3, Instant.class),
+                    row.get(2, Instant.class),
                     new long[24]));
-            LocalDateTime endedAt = row.get(4, LocalDateTime.class);
+            LocalDateTime endedAt = row.get(3, LocalDateTime.class);
             if (endedAt != null) {
-                addCompletedInterval(seat.completedSeconds(), endedAt, row.get(5, Long.class), startDay, endDay);
+                addCompletedInterval(seat.completedSeconds(), endedAt, row.get(4, Long.class), startDay, endDay);
             }
         }
 

@@ -1,12 +1,21 @@
-name: GitHub Actions Demo
-run-name: ${{ github.actor }} is testing out GitHub Actions 🚀
-on: [push]
+name: SmartSeat CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
 jobs:
-  Explore-GitHub-Actions:
+  Backend:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -16,17 +25,85 @@ jobs:
       - name: Test and build backend
         run: mvn -B verify --file pom.xml
         working-directory: project/quarkus-java
+  Frontend-and-OpenSpec:
+    runs-on: ubuntu-latest
+    env:
+      OPENSPEC_TELEMETRY: '0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test dashboard logic
+        run: node --test project/quarkus-java/src/test/js/frontend-logic.test.js
+      - name: Validate OpenSpec changes and specifications
+        run: npx --yes --package=@fission-ai/openspec@1.13.1 -- openspec validate --all --strict --no-interactive
   Firmware-controller-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Configure firmware host tests
         run: cmake -S project/C_Pi_Movement/C_PI/tests -B project/C_Pi_Movement/C_PI/build-host
       - name: Build firmware host tests
         run: cmake --build project/C_Pi_Movement/C_PI/build-host
       - name: Test connection recovery and publication
         run: ctest --test-dir project/C_Pi_Movement/C_PI/build-host --output-on-failure
+  Firmware-SDK-build:
+    runs-on: ubuntu-24.04
+    env:
+      PICO_SDK_PATH: ${{ github.workspace }}/.ci-pico-sdk
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check firmware inputs
+        id: inputs
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BEFORE="$(git rev-parse HEAD^1)"
+          fi
+          if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null ||
+              ! git diff --quiet "$BEFORE" HEAD -- project/C_Pi_Movement .github/workflows/build.yaml; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out Pico SDK 2.2.0
+        if: steps.inputs.outputs.changed == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
+          path: .ci-pico-sdk
+          submodules: recursive
+          persist-credentials: false
+      - name: Install Arm GNU Toolchain 14.2.Rel1
+        if: steps.inputs.outputs.changed == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel/$archive" -o "$archive"
+          echo "62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823  $archive" | sha256sum --check
+          tar -xf "$archive"
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev ninja-build
+      - name: Compile Pico 2 W firmware
+        if: steps.inputs.outputs.changed == 'true'
+        env:
+          PICO_TOOLCHAIN_PATH: ${{ runner.temp }}/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi
+        working-directory: project/C_Pi_Movement/C_PI
+        run: |
+          cmake -S . -B build -G Ninja -DPICO_BOARD=pico2_w \
+            "-DSMARTSEAT_DEVICE_ENV_FILE=$PWD/tests/ci-device.env"
+          cmake --build build --parallel
+          test -s build/C_PI.uf2
   Simulator-unit-and-package:
     strategy:
       fail-fast: false
@@ -36,6 +113,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -57,6 +136,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -66,3 +147,107 @@ jobs:
       - name: Run real Mosquitto contract tests
         run: sh ./scripts/run-broker-it.sh
         working-directory: project/pico-terminal-simulator
+  Production-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            project/quarkus-java/db/pom.xml
+            project/pico-terminal-simulator/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Rehearse PostgreSQL migration and ownership handoff
+        working-directory: project/quarkus-java
+        run: |
+          mvn -B -f db/pom.xml package
+          bash db/verify.sh
+      - name: Validate the rendered LeoCloud manifest
+        run: |
+          node deployment/leocloud/app.mjs render ci smartseat-fixture \
+            "ghcr.io/example/smartseat@sha256:$(printf '%064d' 0)" smartseat.example nginx |
+            docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0-alpine@sha256:6b90a5f23d846140ce0194fe050b1995e546eba938f3a6bf10c039dd5e24588f -strict -summary
+      - name: Build candidate, migrator and simulator
+        run: |
+          docker build --platform linux/amd64 --provenance=false \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t smartseat:candidate project/quarkus-java
+          docker build -t smartseat:migrator project/quarkus-java/db
+          mvn -B -f project/pico-terminal-simulator/pom.xml -DskipTests clean package
+      - name: Verify the running release image
+        run: |
+          node project/quarkus-java/scripts/verify-release.mjs smartseat:candidate smartseat:migrator \
+            project/pico-terminal-simulator/target/pico-terminal-simulator.jar
+      - name: Save the validated image and identity
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: ${{ runner.temp }}
+        run: |
+          docker image inspect --format '{{.Id}}' smartseat:candidate > image-id
+          docker image save -o candidate.tar smartseat:candidate
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: smartseat-tested-image
+          path: |
+            ${{ runner.temp }}/candidate.tar
+            ${{ runner.temp }}/image-id
+          if-no-files-found: error
+          retention-days: 1
+  Required:
+    name: SmartSeat required checks
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [Backend, Frontend-and-OpenSpec, Firmware-controller-tests, Firmware-SDK-build, Simulator-unit-and-package, Simulator-broker-integration, Production-container]
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'all(.[]; . == "success")' <<< "$RESULTS"
+  Publish:
+    name: Publish verified SmartSeat image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: Required
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartseat-tested-image
+      - name: Load and verify tested image
+        run: |
+          docker image load -i candidate.tar
+          test "$(docker image inspect --format '{{.Id}}' smartseat:candidate)" = "$(cat image-id)"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' smartseat:candidate)" = "$GITHUB_SHA"
+      - name: Publish and verify the registry digest
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$repository:sha-$GITHUB_SHA"
+          docker tag smartseat:candidate "$tag"
+          docker push "$tag"
+          reference="$(docker image inspect --format '{{json .RepoDigests}}' "$tag" |
+            jq -er --arg prefix "$repository@" '.[] | select(startswith($prefix))')"
+          [[ "$reference" =~ @sha256:[0-9a-f]{64}$ ]]
+          docker pull "$reference"
+          test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$(cat image-id)"
+          jq -n --arg commit "$GITHUB_SHA" --arg image "$reference" --arg id "$(cat image-id)" \
+            '{commit: $commit, image: $image, imageId: $id, deployment: "pending"}' > release.json
+          printf 'Image `%s`\n\nProduction deployment pending.\n' "$reference" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartseat-release
+          path: release.json
+          if-no-files-found: error

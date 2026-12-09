@@ -1,0 +1,38 @@
+# Tasks
+
+## 1. Pull-request validation
+
+- [x] 1.1 Run the existing Maven, CTest, simulator matrix, and Mosquitto checks on pull requests and on `main`. Add the Node frontend suite and pinned `openspec validate --all --strict --no-interactive`. Verify that a failing check blocks a test pull request and that pull-request jobs run without production credentials.
+- [x] 1.2 Add the Pico 2 W SDK compile check for changes to firmware inputs, using the supported SDK and fixture configuration. Verify a firmware build, retain the existing host test variants, and keep physical Pico acceptance trackable in its own change.
+
+## 2. Production database and runtime
+
+- [x] 2.1 Create a versioned PostgreSQL schema and a serialized Flyway migration step. Compare the legacy fixture's tables, constraints, and ID generators with the baseline. Verify empty bootstrap, an explicit verified legacy baseline, rejection of a divergent schema, and failure before commit leaving the verified pre-migration schema intact.
+- [x] 2.2 Rehearse schema and object ownership handoff from the legacy role to the migration role. Configure required runtime grants for existing and future objects. Verify against legacy ownership that migration succeeds, the runtime role can read and write data and receives a generated history ID, and the same role cannot perform schema DDL or assume the migration role.
+- [x] 2.3 Move schema recreation and `import.sql` to explicit dev/test configuration. Use Hibernate validation in production and provision the required `Duration` default on empty databases. Verify that a second production startup preserves an operator-set duration and never installs a demo account, catalog, or history. Verify production rejects synthetic-history generation.
+- [x] 2.4 Persist the last accepted occupancy time and recover trusted intervals under the seat lock before serving seat state. Verify motion before the deadline refreshes the original interval, the deadline remains the exact history end across downtime and a date boundary, and immediate motion at or after the deadline opens a separate interval. Restart or retry again and verify the prior history record was written exactly once.
+- [x] 2.5 Preserve incomplete legacy intervals and surface `UNKNOWN` in seat reads and realtime snapshots. Verify the seat is excluded from free counts, a heartbeat leaves occupancy alone, and fresh motion or an explicit authorized correction resolves the state without converting incomplete data into completed history.
+- [x] 2.6 Add PostgreSQL release tests for a populated legacy fixture containing a catalog, accounts, configuration, completed history, and active intervals. After migration and app/database restarts, compare stable IDs, associations, timestamps, and durations, then verify a new completion writes one record with a valid ID.
+- [x] 2.7 Wire database and MQTT credentials into Quarkus and Compose through external configuration. Verify local startup with an ignored `.env`, safe production failure for missing credentials, and absence of reusable secrets from checked-in inputs, packaged configuration, and test output.
+
+## 3. Image delivery and release validation
+
+- [x] 3.1 Run the built SmartSeat container against isolated PostgreSQL and Mosquitto using production-mode configuration. Drive the existing topic with the simulator and verify the dashboard, WebSocket state transitions, and one completed history record. Add the database and application integration checks to required release validation.
+- [ ] 3.2 Publish the validated `main` image to GHCR using the workflow token. Verify that the registry digest resolves to the same runnable image that passed the container checks and that failed verification blocks publication and promotion.
+
+## 4. LeoCloud manifests and release procedure
+
+- [x] 4.1 Version sanitized LeoCloud manifests with an explicit context and namespace, immutable image reference, required Secret references, and a single non-overlapping app instance. Verify the old app stops before the new app consumes MQTT or runs occupancy timers in an ephemeral Kubernetes rollout.
+- [ ] 4.2 Use one production release lock and durable release state across supervised and unattended triggers. Verify an older build finishing after a newer eligible build is skipped before mutation, concurrent triggers serialize, and an interrupted caller resumes or recovers the recorded release before another starts.
+- [ ] 4.3 Add the constrained release executor and the separately authorized migration path. Verify an approved image change and authorized migration succeed. Verify that unapproved digests, arbitrary Jobs, edits to commands, service accounts, Secret references or volume mounts, access to the migration credential, and changes to the database workload, PVC, or namespace are denied to the routine delivery identity.
+- [x] 4.4 Add app liveness, DB readiness, and observable MQTT degradation. Test DB and broker outages separately, including DB-backed reads during a broker outage. Verify Ingress serves the dashboard, the initial `/ws/seats` snapshot, and known historical data.
+- [ ] 4.5 Verify MQTT smoke through a dedicated test device's fresh heartbeat and the candidate's WebSocket timestamp. Exercise an idle or legacy-only fleet, stale evidence, and unavailable device or broker. Verify occupancy and history stay unchanged, missing fresh evidence reports pending and holds later promotions, and expiry escalates to the operator without an automatic rollback.
+- [ ] 4.6 Rehearse failure before the cutover migration commits and after it commits but before the candidate verifies. Verify the respective pinned fallback starts safely and serves the expected data, a confirmed app regression triggers recovery, and a missing required fallback blocks quiescing production. Document the separate emergency database restoration decision.
+
+## 5. Production cutover and unattended release
+
+- [ ] 5.1 Confirm the live database, schema ownership, PVC, effective app configuration, and sensor compatibility mode. Create and restore an encrypted off-cluster backup, rehearse the candidate and each checkpoint's safe fallback against the restored data, and record the matching data and recovery timing. Verify the candidate and fallback digests are pullable with the intended registry access. Record the backup owner and the schedule for repeat backups and restore drills.
+- [ ] 5.2 Provision fresh production secrets and coordinate actual database role and broker credential rotation with dependent workloads and Picos. Verify replacement credentials with the affected components and revoke superseded credentials after a working transition.
+- [ ] 5.3 Provision and verify the dedicated envelope-capable test device and its mapping on the production broker before cutover. Confirm a fresh heartbeat reaches the mapped seat through the existing WebSocket and makes no occupancy or history changes.
+- [ ] 5.4 Run the first supervised release with the approved interruption limit and recovery operator, a final consistent backup, verified checkpoint fallbacks, and the tested candidate digest. Record preserved history and active intervals, the schema checkpoint, and ingress smoke results. Verify a failed gate stops promotion and record recovery or the resolution of pending verification.
+- [ ] 5.5 Confirm the runner reaches the authorized LeoCloud release interface and that the required restrictions are enforced there. Enable unattended deployment after the supervised rollout and recovery rehearsal pass. Verify a release through the unattended path, or exercise the supervised trigger and verify deployment pending if the restricted path is unavailable.
