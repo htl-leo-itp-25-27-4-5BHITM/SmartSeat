@@ -33,6 +33,10 @@ known history on schema V3. The catalog, history, account, configuration and
 active timing fingerprints matched the original restore in both cases.
 Both checks passed with flat-motion compatibility disabled, matching the
 running production image and its deployment configuration.
+The [published release record](https://github.com/htl-leo-itp-25-27-4-5BHITM/SmartSeat/actions/runs/48266180777/artifacts/16266015863)
+contains the exact images used in a second successful restore rehearsal.
+Short-lived LeoCloud registry probes pulled the candidate, both checkpoint
+fallbacks, the migration bundle and the executor without starting SmartSeat.
 The first production cutover still requires approved recovery ownership,
-checkpoint images with live registry access, a dedicated heartbeat device and an
-approved interruption window.
+a backup owner and repeat schedule, a dedicated heartbeat device and an approved
+interruption window.

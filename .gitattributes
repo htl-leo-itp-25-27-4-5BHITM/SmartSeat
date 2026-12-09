@@ -1,0 +1,2 @@
+deployment/leocloud/*.sh text eol=lf
+project/quarkus-java/db/*.sh text eol=lf
