@@ -56,6 +56,9 @@ SQL
 for database in legacy divergent; do
   psql -U legacy_owner "$database" < fixtures/legacy.sql >/dev/null
 done
+if [[ -n "${SMARTSEAT_FIXTURE_DUMP:-}" ]]; then
+  (set -o noclobber; docker exec "$container" pg_dump -Fc -U postgres legacy > "$SMARTSEAT_FIXTURE_DUMP")
+fi
 for database in bootstrap legacy divergent; do
   psql -U postgres "$database" -v migration_role=smartseat_migration \
     -v runtime_role=smartseat_runtime < roles.sql >/dev/null
