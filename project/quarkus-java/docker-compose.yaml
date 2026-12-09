@@ -1,44 +1,54 @@
 services:
   postgres:
     image: postgres:16
-    container_name: quarkus-postgres
     environment:
-      POSTGRES_DB: smartseatDB
-      POSTGRES_USER: smartseat
-      POSTGRES_PASSWORD: smartseat_pw
+      POSTGRES_DB: smartseat
+      POSTGRES_USER: smartseat_admin
+      POSTGRES_PASSWORD: ${SMARTSEAT_LOCAL_DB_ADMIN_PASSWORD:?Set a local database admin password in .env}
+      SMARTSEAT_DB_PASSWORD: ${SMARTSEAT_DB_PASSWORD:?Set a runtime database password in .env}
+      SMARTSEAT_MIGRATION_PASSWORD: ${SMARTSEAT_MIGRATION_PASSWORD:?Set a migration password in .env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${SMARTSEAT_LOCAL_DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./db/init-local-roles.sh:/docker-entrypoint-initdb.d/init-local-roles.sh:ro
+      - ./db/roles.sql:/tmp/smartseat-roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "smartseat_admin", "-d", "smartseat"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  migrate:
+    build: ./db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SMARTSEAT_DB_URL: jdbc:postgresql://postgres:5432/smartseat
+      SMARTSEAT_MIGRATION_USER: smartseat_migration
+      SMARTSEAT_MIGRATION_PASSWORD: ${SMARTSEAT_MIGRATION_PASSWORD:?Set a migration password in .env}
 
   adminer:
     image: adminer:latest
-    container_name: adminer
-    restart: always
     ports:
-      - "5000:8080"
+      - "127.0.0.1:${SMARTSEAT_LOCAL_ADMINER_PORT:-5000}:8080"
 
   app:
     build: .
-    container_name: smartseat-app
     depends_on:
-      - postgres
+      migrate:
+        condition: service_completed_successfully
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${SMARTSEAT_LOCAL_HTTP_PORT:-8080}:8080"
     environment:
-      QUARKUS_DATASOURCE_DB_KIND: postgresql
-      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/smartseatDB
-      QUARKUS_DATASOURCE_USERNAME: smartseat
-      QUARKUS_DATASOURCE_PASSWORD: smartseat_pw
-      QUARKUS_HIBERNATE_ORM_SQL_LOAD_SCRIPT: import.sql
-      QUARKUS_HIBERNATE_ORM_SCHEMA_MANAGEMENT_STRATEGY: drop-and-create
-      QUARKUS_HTTP_HOST: 0.0.0.0
-      QUARKUS_HTTP_PORT: 8080
-      MP_MESSAGING_INCOMING_PICO_DATA_CONNECTOR: smallrye-mqtt
-      MP_MESSAGING_INCOMING_PICO_DATA_HOST: vm90.htl-leonding.ac.at
-      MP_MESSAGING_INCOMING_PICO_DATA_PORT: 1883
-      MP_MESSAGING_INCOMING_PICO_DATA_USERNAME: student
-      MP_MESSAGING_INCOMING_PICO_DATA_PASSWORD: passme
+      SMARTSEAT_DB_URL: jdbc:postgresql://postgres:5432/smartseat
+      SMARTSEAT_DB_USER: smartseat_runtime
+      SMARTSEAT_DB_PASSWORD: ${SMARTSEAT_DB_PASSWORD:?Set a runtime database password in .env}
+      SMARTSEAT_MQTT_HOST: ${SMARTSEAT_MQTT_HOST:?Set the broker host in .env}
+      SMARTSEAT_MQTT_PORT: ${SMARTSEAT_MQTT_PORT:-1883}
+      SMARTSEAT_MQTT_USER: ${SMARTSEAT_MQTT_USER:?Set the broker user in .env}
+      SMARTSEAT_MQTT_PASSWORD: ${SMARTSEAT_MQTT_PASSWORD:?Set the broker password in .env}
     volumes:
       - applogs:/work/.log
 

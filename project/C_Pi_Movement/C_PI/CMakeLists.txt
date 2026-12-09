@@ -78,7 +78,9 @@ add_executable(C_PI main.cpp )
 # at build time; keep the generated credentials inside the ignored build folder.
 set(device_config "${CMAKE_CURRENT_BINARY_DIR}/DeviceCredentials.h")
 file(WRITE "${device_config}" "#pragma once\n")
-set(device_env "${CMAKE_CURRENT_LIST_DIR}/.env")
+set(SMARTSEAT_DEVICE_ENV_FILE "${CMAKE_CURRENT_LIST_DIR}/.env" CACHE FILEPATH
+    "Device configuration file embedded at build time")
+set(device_env "${SMARTSEAT_DEVICE_ENV_FILE}")
 if(EXISTS "${device_env}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${device_env}")
     file(STRINGS "${device_env}" device_env_lines)

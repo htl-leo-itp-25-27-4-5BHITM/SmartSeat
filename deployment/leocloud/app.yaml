@@ -1,0 +1,139 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smartseat
+  namespace: "__NAMESPACE__"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: smartseat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smartseat
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: smartseat-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: "__IMAGE__"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SMARTSEAT_DB_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: smartseat-runtime
+                  key: db-url
+            - name: SMARTSEAT_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: smartseat-database
+                  key: username
+            - name: SMARTSEAT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: smartseat-database
+                  key: password
+            - name: SMARTSEAT_MQTT_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: smartseat-runtime
+                  key: mqtt-host
+            - name: SMARTSEAT_MQTT_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: smartseat-runtime
+                  key: mqtt-port
+            - name: SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION
+              valueFrom:
+                configMapKeyRef:
+                  name: smartseat-runtime
+                  key: accept-flat-motion
+            - name: SMARTSEAT_MQTT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: smartseat-mqtt
+                  key: username
+            - name: SMARTSEAT_MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: smartseat-mqtt
+                  key: password
+          startupProbe:
+            httpGet:
+              path: /q/health/ready
+              port: http
+            periodSeconds: 2
+            failureThreshold: 45
+          livenessProbe:
+            httpGet:
+              path: /q/health/live
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /q/health/ready
+              port: http
+            timeoutSeconds: 4
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: logs
+              mountPath: /work/.log
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: logs
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smartseat
+  namespace: "__NAMESPACE__"
+spec:
+  selector:
+    app.kubernetes.io/name: smartseat
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: smartseat
+  namespace: "__NAMESPACE__"
+spec:
+  ingressClassName: "__INGRESS_CLASS__"
+  tls:
+    - hosts: ["__HOST__"]
+      secretName: smartseat-ingress-tls
+  rules:
+    - host: "__HOST__"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: smartseat
+                port:
+                  name: http
