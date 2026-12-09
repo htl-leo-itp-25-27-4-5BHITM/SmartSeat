@@ -153,6 +153,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -167,6 +168,8 @@ jobs:
           node-version: '24'
       - name: Rehearse PostgreSQL migration and ownership handoff
         working-directory: project/quarkus-java
+        env:
+          SMARTSEAT_FIXTURE_DUMP: ${{ runner.temp }}/smartseat-legacy-fixture.dump
         run: |
           mvn -B -f db/pom.xml package
           bash db/verify.sh
@@ -175,31 +178,50 @@ jobs:
           node deployment/leocloud/app.mjs render ci smartseat-fixture \
             "ghcr.io/example/smartseat@sha256:$(printf '%064d' 0)" smartseat.example nginx |
             docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0-alpine@sha256:6b90a5f23d846140ce0194fe050b1995e546eba938f3a6bf10c039dd5e24588f -strict -summary
+      - name: Test release serialization and recovery
+        run: node --test deployment/leocloud/release-state.test.mjs
       - name: Build candidate, migrator and simulator
         run: |
           docker build --platform linux/amd64 --provenance=false \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t smartseat:candidate project/quarkus-java
-          docker build -t smartseat:migrator project/quarkus-java/db
+          docker build --platform linux/amd64 --provenance=false -t smartseat:migrator project/quarkus-java/db
+          docker build --platform linux/amd64 --provenance=false -f deployment/leocloud/executor.Dockerfile \
+            -t smartseat:executor deployment/leocloud
+          bash deployment/leocloud/build-legacy-fallback.sh smartseat:legacy-fallback
           mvn -B -f project/pico-terminal-simulator/pom.xml -DskipTests clean package
       - name: Verify the running release image
         run: |
           node project/quarkus-java/scripts/verify-release.mjs smartseat:candidate smartseat:migrator \
             project/pico-terminal-simulator/target/pico-terminal-simulator.jar
+      - name: Rehearse fallback and candidate on the legacy test backup
+        run: |
+          umask 077
+          key="$(mktemp)"
+          archive="$(mktemp)"
+          trap 'rm -f -- "$key" "$archive"' EXIT
+          openssl rand -hex 48 > "$key"
+          gpg --batch --yes --pinentry-mode loopback --passphrase-file "$key" \
+            --cipher-algo AES256 --symmetric --output "$archive" "$RUNNER_TEMP/smartseat-legacy-fixture.dump"
+          docker pull node:24-bookworm-slim
+          bash deployment/leocloud/rehearse-restore.sh "$archive" "$key" \
+            "$(docker image inspect --format '{{.Id}}' smartseat:candidate)" smartseat:migrator smartseat:legacy-fallback
       - name: Save the validated image and identity
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: ${{ runner.temp }}
         run: |
-          docker image inspect --format '{{.Id}}' smartseat:candidate > image-id
-          docker image save -o candidate.tar smartseat:candidate
+          for name in candidate migrator executor legacy-fallback; do
+            docker image inspect --format '{{.Id}}' "smartseat:$name" > "$name.id"
+          done
+          docker image save -o candidate.tar smartseat:candidate smartseat:migrator smartseat:executor smartseat:legacy-fallback
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: smartseat-tested-image
           path: |
             ${{ runner.temp }}/candidate.tar
-            ${{ runner.temp }}/image-id
+            ${{ runner.temp }}/*.id
           if-no-files-found: error
           retention-days: 1
   Required:
@@ -227,25 +249,35 @@ jobs:
       - name: Load and verify tested image
         run: |
           docker image load -i candidate.tar
-          test "$(docker image inspect --format '{{.Id}}' smartseat:candidate)" = "$(cat image-id)"
+          for name in candidate migrator executor legacy-fallback; do
+            test "$(docker image inspect --format '{{.Id}}' "smartseat:$name")" = "$(cat "$name.id")"
+          done
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' smartseat:candidate)" = "$GITHUB_SHA"
       - name: Publish and verify the registry digest
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          tag="$repository:sha-$GITHUB_SHA"
-          docker tag smartseat:candidate "$tag"
-          docker push "$tag"
-          reference="$(docker image inspect --format '{{json .RepoDigests}}' "$tag" |
-            jq -er --arg prefix "$repository@" '.[] | select(startswith($prefix))')"
-          [[ "$reference" =~ @sha256:[0-9a-f]{64}$ ]]
-          docker pull "$reference"
-          test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$(cat image-id)"
-          jq -n --arg commit "$GITHUB_SHA" --arg image "$reference" --arg id "$(cat image-id)" \
-            '{commit: $commit, image: $image, imageId: $id, deployment: "pending"}' > release.json
-          printf 'Image `%s`\n\nProduction deployment pending.\n' "$reference" >> "$GITHUB_STEP_SUMMARY"
+          publish() {
+            local name="$1" repository="ghcr.io/${GITHUB_REPOSITORY,,}$2" tag reference
+            tag="$repository:sha-$GITHUB_SHA"
+            docker tag "smartseat:$name" "$tag" || return 1
+            docker push "$tag" >&2 || return 1
+            reference="$(docker image inspect --format '{{json .RepoDigests}}' "$tag" |
+              jq -er --arg prefix "$repository@" '.[] | select(startswith($prefix))')" || return 1
+            [[ "$reference" =~ @sha256:[0-9a-f]{64}$ ]] || return 1
+            docker pull "$reference" >&2 || return 1
+            test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$(cat "$name.id")" || return 1
+            printf '%s' "$reference"
+          }
+          migrator="$(publish migrator -migrator)"
+          executor="$(publish executor -executor)"
+          fallback="$(publish legacy-fallback -legacy-fallback)"
+          image="$(publish candidate '')"
+          jq -n --arg commit "$GITHUB_SHA" --arg image "$image" --arg id "$(cat candidate.id)" \
+            --arg migrator "$migrator" --arg executor "$executor" --arg fallback "$fallback" \
+            '{commit: $commit, image: $image, imageId: $id, migrator: $migrator, executor: $executor, legacyFallback: $fallback, deployment: "pending"}' > release.json
+          printf 'Image `%s`\n\nProduction deployment pending.\n' "$image" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: smartseat-release
