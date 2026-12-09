@@ -47,6 +47,10 @@ sql() {
 
 docker exec "$db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -c 'CREATE ROLE legacy_owner LOGIN'
 docker exec "$db" createdb -U postgres -O legacy_owner smartseat_restore
+sql -v "db_password=$SMARTSEAT_DB_PASSWORD" -v "migration_password=$SMARTSEAT_MIGRATION_PASSWORD" <<'SQL'
+CREATE ROLE smartseat_runtime LOGIN PASSWORD :'db_password';
+CREATE ROLE smartseat_migration LOGIN PASSWORD :'migration_password';
+SQL
 started=$(date +%s)
 gpg --batch --pinentry-mode loopback --passphrase-file "$key" --decrypt "$archive" |
     docker exec -i "$db" pg_restore -U postgres --no-owner --role=legacy_owner --exit-on-error -d smartseat_restore
@@ -65,10 +69,6 @@ SQL
 }
 
 before=$(fingerprint)
-sql -v "db_password=$SMARTSEAT_DB_PASSWORD" -v "migration_password=$SMARTSEAT_MIGRATION_PASSWORD" <<'SQL'
-CREATE ROLE smartseat_runtime LOGIN PASSWORD :'db_password';
-CREATE ROLE smartseat_migration LOGIN PASSWORD :'migration_password';
-SQL
 sql -v migration_role=smartseat_migration -v runtime_role=smartseat_runtime \
     <"$root/project/quarkus-java/db/roles.sql" >/dev/null
 
