@@ -38,7 +38,9 @@ Take and restore an encrypted backup using the operator's backup location and
 passphrase file. Run the restore only in an isolated Docker environment. Supply
 the published migration and app digests and, to rehearse a failed migration, the
 pre-cutover fallback image. The rehearsal compares data fingerprints and checks
-one historical result from the restored database.
+one historical result from the restored database. Set
+`SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION=true` to rehearse a deployment that uses
+legacy flat-motion compatibility.
 
 ```sh
 bash deployment/leocloud/backup.sh "$CONTEXT" "$NAMESPACE" "$BACKUP_DIR" "$BACKUP_KEY_FILE"

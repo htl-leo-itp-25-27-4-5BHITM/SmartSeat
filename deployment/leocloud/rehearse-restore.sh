@@ -81,7 +81,12 @@ schema() {
 schema baseline-legacy
 
 export SMARTSEAT_DB_USER=smartseat_runtime SMARTSEAT_MQTT_HOST="$broker"
-export SMARTSEAT_MQTT_USER=restore-fixture SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION=true
+export SMARTSEAT_MQTT_USER=restore-fixture
+export SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION="${SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION:-false}"
+if [[ "$SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION" != false && "$SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION" != true ]]; then
+    echo 'SMARTSEAT_SENSOR_ACCEPT_FLAT_MOTION must be true or false.' >&2
+    exit 2
+fi
 docker run --name "$broker" --network "$network" -e SMARTSEAT_MQTT_PASSWORD \
     --entrypoint sh -d eclipse-mosquitto:2.0.20 -ec '
 mosquitto_passwd -b -c /tmp/passwd restore-fixture "$SMARTSEAT_MQTT_PASSWORD"

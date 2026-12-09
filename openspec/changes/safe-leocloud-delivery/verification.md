@@ -31,6 +31,8 @@ migration rolled back the group to schema V1. After applying the production
 migrations to the restored copy, the previously published application served
 known history on schema V3. The catalog, history, account, configuration and
 active timing fingerprints matched the original restore in both cases.
+Both checks passed with flat-motion compatibility disabled, matching the
+running production image and its deployment configuration.
 The first production cutover still requires approved recovery ownership,
 checkpoint images with live registry access, a dedicated heartbeat device and an
 approved interruption window.
