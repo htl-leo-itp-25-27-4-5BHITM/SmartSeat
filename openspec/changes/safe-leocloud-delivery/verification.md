@@ -37,6 +37,32 @@ The [published release record](https://github.com/htl-leo-itp-25-27-4-5BHITM/Sma
 contains the exact images used in a second successful restore rehearsal.
 Short-lived LeoCloud registry probes pulled the candidate, both checkpoint
 fallbacks, the migration bundle and the executor without starting SmartSeat.
-The first production cutover still requires approved recovery ownership,
-a backup owner and repeat schedule, a dedicated heartbeat device and an approved
-interruption window.
+
+## Supervised production cutover
+
+On 9 December 2026 Daniel approved a ten-minute interruption and designated
+Seat 2 for the heartbeat check. The first scaling request was rejected and the
+verified V1 fallback became ready after eight seconds. PostgreSQL stayed at V1
+for that recovery. After a successful retry, the V3 candidate became ready
+34 seconds after the old app was quiesced.
+
+The final encrypted backup captured 338 completed history rows. Data
+fingerprints on the quiesced database matched before and after the migration,
+including the active interval timing fields. Isolated restores of the final
+backup verified the V1 fallback after a transaction rollback and both the
+candidate and V3 fallback against committed schema V3. Production dashboard,
+readiness and MQTT status returned HTTP 200. A fresh Seat 2 heartbeat arrived
+without changing occupancy or the verified history baseline.
+
+The app and migrator use separate new PostgreSQL credentials. The legacy
+database owner's password was rotated. The old password was rejected and the
+replacement worked. The existing MQTT credentials were moved to a Secret with
+operator approval. Broker credential rotation remains open.
+
+The supervised executor verified the production release. The runner has no
+approved external route to its ClusterIP service. A delivery-token request
+returned `deployment pending`, so unattended promotion remains disabled.
+
+Daniel is the backup and recovery owner. The operating cadence is a manual
+off-cluster backup weekly and before each production change, with an isolated
+restore drill on the first Monday of each month.
