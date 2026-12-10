@@ -3,13 +3,11 @@ const {
     stateLabel,
     displayFloor,
     formatElapsed,
-    shiftIsoDate,
     groupSeatsByFloor,
-    buildChartModel,
-    buildLiveChartModel,
-    prepareLiveOccupancy,
-    estimateServerTime,
-    chartSeatFingerprint
+    buildAverageChartModel,
+    filterChartModel,
+    hourLabel,
+    seatDataFingerprint
 } = globalThis.SmartSeatLogic;
 
 const views = new Map(
@@ -23,10 +21,13 @@ const floorMaps = document.getElementById("floor-maps");
 const entries = document.getElementById("entries");
 const seatDetails = document.getElementById("seat-details");
 const occupiedInfo = document.getElementById("occupied-info");
-const chartDateLabel = document.getElementById("chart-date-label");
-const previousDateButton = document.getElementById("previous-date");
-const nextDateButton = document.getElementById("next-date");
-const chartLiveStatus = document.getElementById("chart-live-status");
+const chartPeriod = document.getElementById("chart-period");
+const chartHours = document.getElementById("chart-hours");
+const chartCustomHours = document.getElementById("chart-custom-hours");
+const chartHourStart = document.getElementById("chart-hour-start");
+const chartHourEnd = document.getElementById("chart-hour-end");
+const chartHourError = document.getElementById("chart-hour-error");
+const chartAverageRange = document.getElementById("chart-average-range");
 const chartMessage = document.getElementById("chart-message");
 const chartContent = document.getElementById("chart-content");
 const chartValuesAccessible = document.getElementById("chart-values-accessible");
@@ -40,14 +41,18 @@ let previousFreeCount = null;
 let occupancyChart = null;
 let chartRequest = null;
 let chartRequestCount = 0;
-let selectedChartDate = null;
-let renderedChartDate = null;
-let followingToday = true;
-let liveOccupancy = null;
-let liveSynchronized = false;
-let seatSocketReady = false;
-let seatFingerprint = null;
+let chartModel = null;
+let chartRefreshAt = 0;
+let chartHourPreset = "all";
+let customHourWindow = [0, 24];
+let listFingerprint = null;
 let rolloverTimer;
+
+const chartNumber = new Intl.NumberFormat("de-AT", {maximumFractionDigits: 2});
+const chartStorageKey = "smartseat.chartFilters";
+const chartDateFormat = new Intl.DateTimeFormat("de-AT", {
+    timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric"
+});
 
 function seatAccessibleText(seat) {
     const state = canonicalState(seat);
@@ -131,12 +136,14 @@ function renderFloorMaps() {
 }
 
 function renderList() {
+    const focusedSeatId = entries.contains(document.activeElement) ? document.activeElement.dataset.seatId : null;
     entries.replaceChildren();
     [...seatsData].sort((a, b) => Number(a.id) - Number(b.id)).forEach(seat => {
         const state = canonicalState(seat);
         const entry = document.createElement("button");
         entry.type = "button";
         entry.className = "seat-entry";
+        entry.dataset.seatId = seat.id;
         entry.addEventListener("click", () => showSeatDetails(seat.id));
         const text = document.createElement("span");
         const name = document.createElement("strong");
@@ -144,11 +151,18 @@ function renderList() {
         const location = document.createElement("small");
         location.textContent = `${displayFloor(seat.floor)} · ${seat.wing}`;
         text.append(name, location);
+        if (state === "OCCUPIED" && Number.isFinite(Date.parse(seat.occupiedSince))) {
+            const duration = document.createElement("small");
+            duration.dataset.occupiedSince = seat.occupiedSince;
+            duration.textContent = `Belegt seit ${formatElapsed(seat.occupiedSince)}`;
+            text.append(duration);
+        }
         const status = document.createElement("span");
         status.className = `state-badge state-${state.toLowerCase()}`;
         status.textContent = stateLabel(state);
         entry.append(text, status);
         entries.append(entry);
+        if (entry.dataset.seatId === focusedSeatId) entry.focus({preventScroll: true});
     });
 }
 
@@ -182,18 +196,13 @@ function announceFreeCount() {
 function renderSnapshot(seats) {
     seatsData = Array.isArray(seats) ? seats : [seats];
     renderFloorMaps();
-    renderList();
+    const nextListFingerprint = seatDataFingerprint(seatsData);
+    if (nextListFingerprint !== listFingerprint) {
+        listFingerprint = nextListFingerprint;
+        renderList();
+    }
     announceFreeCount();
     if (selectedSeatId !== null) showSeatDetails(selectedSeatId);
-
-    const fingerprint = chartSeatFingerprint(seatsData);
-    const changed = fingerprint !== seatFingerprint;
-    seatFingerprint = fingerprint;
-    if (changed && activeView === "chart" && followingToday) {
-        liveSynchronized = false;
-        if (chartRequest) chartRequest.superseded = true;
-        loadChart();
-    }
 }
 
 function activateView(viewName) {
@@ -206,49 +215,36 @@ function activateView(viewName) {
         button.setAttribute("aria-pressed", String(active));
         panel.hidden = !active;
     });
-    if (viewName === "chart" && (changed || (followingToday && !liveSynchronized))) {
-        followApplicationDay();
-        loadChart();
+    if (viewName === "chart") {
+        if (changed || !chartModel) loadChart();
     } else if (changed) {
         cancelChartRequest();
-        liveSynchronized = false;
+        window.clearTimeout(rolloverTimer);
     }
 }
 
 views.forEach(({button}, name) => button.addEventListener("click", () => activateView(name)));
 
-function applicationDate() {
-    if (!liveOccupancy) return null;
-    const estimatedTime = estimateServerTime(liveOccupancy, performance.now());
-    if (estimatedTime < liveOccupancy.nextDay) return liveOccupancy.date;
-    const parts = new Intl.DateTimeFormat("en", {
-        timeZone: liveOccupancy.timeZone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-    }).formatToParts(estimatedTime);
-    const value = type => parts.find(part => part.type === type).value;
-    return `${value("year")}-${value("month")}-${value("day")}`;
+function chartHourRange(hour) {
+    return `${hour}–${hourLabel(Number(hour.slice(0, 2)) + 1)}`;
 }
 
-function followApplicationDay() {
-    if (followingToday && applicationDate() !== selectedChartDate) {
-        selectChartDate(applicationDate());
-    }
+function formatChartValue(value, minutes) {
+    if (value === null) return "Keine Stichprobe";
+    return `${chartNumber.format(value)} % (${chartNumber.format(minutes)} min pro Stunde)`;
 }
 
 function renderAccessibleChartValues(hours, seatSeries) {
     chartValuesAccessible.replaceChildren();
-    const heading = document.createElement("h3");
-    heading.textContent = `Stündliche Auslastung am ${selectedChartDate} in Prozent`;
     const list = document.createElement("ul");
     hours.forEach((hour, index) => {
         const item = document.createElement("li");
-        const values = seatSeries.map(series => `${series.name}: ${series.values[index].toFixed(2)} %`);
-        item.textContent = `${hour}: ${values.join(", ")}`;
+        const values = seatSeries.map(series =>
+            `${series.name}: ${formatChartValue(series.values[index], series.averageMinutes[index])}`);
+        item.textContent = `${chartHourRange(hour)}: ${values.join(", ")}`;
         list.append(item);
     });
-    chartValuesAccessible.append(heading, list);
+    chartValuesAccessible.append(list);
 }
 
 function showChartMessage(message) {
@@ -258,15 +254,12 @@ function showChartMessage(message) {
     chartValuesAccessible.replaceChildren();
 }
 
-function setLiveChartStatus(message) {
-    if (chartLiveStatus.textContent !== message) chartLiveStatus.textContent = message;
-    chartLiveStatus.hidden = !message;
-}
-
-function renderChart(model) {
-    renderedChartDate = selectedChartDate;
+function renderChart() {
+    if (!chartModel) return;
+    const hoursToShow = chartHourPreset === "custom" ? customHourWindow : chartHourPreset === "school" ? [7, 22] : [0, 24];
+    const model = filterChartModel(chartModel, ...hoursToShow);
     if (!model.hasData) {
-        showChartMessage("Für dieses Datum sind keine Auslastungsdaten vorhanden.");
+        showChartMessage("Für den gewählten Zeitraum sind keine Belegungsdaten vorhanden.");
         return;
     }
 
@@ -290,6 +283,7 @@ function renderChart(model) {
         };
         dataset.label = series.name;
         dataset.data = series.values;
+        dataset.averageMinutes = series.averageMinutes;
         return dataset;
     });
     if (occupancyChart) {
@@ -310,9 +304,13 @@ function renderChart(model) {
             maintainAspectRatio: false,
             interaction: {mode: "index", intersect: false},
             plugins: {
-                title: {display: true, text: "Belegte Zeit je Stunde", color: "#ffffff"},
+                title: {display: true, text: "Durchschnittliche Belegung je Stunde", color: "#ffffff"},
                 legend: {labels: {color: "#ffffff"}},
-                tooltip: {mode: "index", intersect: false}
+                tooltip: {mode: "index", intersect: false, callbacks: {
+                    title: items => items.length ? chartHourRange(items[0].label) : "",
+                    label: item => `${item.dataset.label}: ${formatChartValue(
+                        item.raw, item.dataset.averageMinutes[item.dataIndex])}`
+                }}
             },
             scales: {
                 x: {
@@ -334,126 +332,149 @@ function renderChart(model) {
 }
 
 function cancelChartRequest() {
-    chartRequest?.controller.abort();
+    chartRequest?.abort();
     chartRequest = null;
 }
 
-function scheduleDayRollover() {
+function scheduleDayRollover(asOf, nextDay) {
     window.clearTimeout(rolloverTimer);
-    const remaining = liveOccupancy.nextDay - estimateServerTime(liveOccupancy, performance.now());
+    const remaining = Math.max(0, Date.parse(nextDay) - Date.parse(asOf));
+    chartRefreshAt = performance.now() + remaining;
     rolloverTimer = window.setTimeout(() => {
-        if (!followingToday) return;
-        followApplicationDay();
-        if (activeView === "chart") loadChart();
-    }, Math.max(0, Math.ceil(remaining)));
+        if (!document.hidden) loadChart();
+    }, remaining);
 }
 
 async function loadChart() {
     if (activeView !== "chart" || chartRequest) return;
 
-    const live = followingToday;
-    if (live) {
-        liveSynchronized = false;
-        setLiveChartStatus(seatSocketReady ? "Live-Daten werden synchronisiert …" : "Live-Updates pausiert");
-        if (!seatSocketReady && liveOccupancy) return;
-    }
-    const request = {controller: new AbortController(), superseded: false};
-    chartRequest = request;
+    const controller = new AbortController();
+    chartRequest = controller;
     try {
         chartRequestCount += 1;
         views.get("chart").panel.dataset.requestCount = String(chartRequestCount);
-        const date = live ? "live" : selectedChartDate;
-        const response = await fetch(`/api/dashboard/history/occupancy/${date}`, {
-            signal: request.controller.signal,
+        const days = chartPeriod.querySelector("input:checked").value;
+        const daySet = chartHourPreset === "school" ? "weekdays" : "all";
+        const response = await fetch(`/api/dashboard/history/occupancy/average?days=${days}&daySet=${daySet}`, {
+            signal: controller.signal,
             cache: "no-store"
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
-        if (chartRequest !== request || request.superseded) return;
+        if (chartRequest !== controller) return;
 
-        if (live) {
-            liveOccupancy = prepareLiveOccupancy(data, performance.now());
-            selectedChartDate = liveOccupancy.date;
-            renderSelectedChartDate();
-            renderChart(buildLiveChartModel(liveOccupancy, performance.now()));
-            liveSynchronized = seatSocketReady;
-            setLiveChartStatus(liveSynchronized ? "Live" : "Live-Updates pausiert");
-            scheduleDayRollover();
-        } else {
-            const model = buildChartModel(data);
-            renderChart({...model, hasData: model.seatSeries.some(series => series.values.some(value => value > 0))});
-        }
+        const start = chartDateFormat.format(new Date(`${data.firstDate}T00:00:00Z`));
+        const end = chartDateFormat.format(new Date(`${data.lastDate}T00:00:00Z`));
+        chartAverageRange.textContent = `${start} – ${end}`;
+        chartAverageRange.hidden = false;
+        chartModel = buildAverageChartModel(data);
+        renderChart();
+        scheduleDayRollover(data.asOf, data.nextDay);
     } catch (error) {
-        if (chartRequest !== request || request.superseded) return;
+        if (chartRequest !== controller) return;
         console.error("Auslastung konnte nicht geladen werden", error);
-        if (live) setLiveChartStatus("Live-Updates pausiert");
-        if (renderedChartDate !== selectedChartDate || renderedChartDate === null) {
-            showChartMessage("Die Auslastungsdaten konnten nicht geladen werden.");
-        }
+        if (!chartModel) showChartMessage("Die Auslastungsdaten konnten nicht geladen werden.");
     } finally {
-        if (chartRequest === request) {
-            chartRequest = null;
-            if (request.superseded) loadChart();
-        }
+        if (chartRequest === controller) chartRequest = null;
     }
 }
 
-function selectChartDate(date) {
-    if (selectedChartDate !== date) {
-        cancelChartRequest();
-        selectedChartDate = date;
-        renderedChartDate = null;
-        liveSynchronized = false;
-        showChartMessage("Auslastungsdaten werden geladen …");
-    }
-    renderSelectedChartDate();
-}
-
-function renderSelectedChartDate() {
-    previousDateButton.disabled = !selectedChartDate;
-    nextDateButton.disabled = followingToday || !selectedChartDate;
-    if (!selectedChartDate) return;
-    const [year, month, day] = selectedChartDate.split("-").map(Number);
-    const date = new Date(year, month - 1, day, 12);
-    chartDateLabel.dateTime = selectedChartDate;
-    chartDateLabel.textContent = new Intl.DateTimeFormat("de-AT", {
-        weekday: "short",
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric"
-    }).format(date);
-}
-
-function changeChartDate(days) {
-    if (!selectedChartDate) return;
-    const today = applicationDate();
-    const date = shiftIsoDate(selectedChartDate, days);
-    if (date > today) return;
-    followingToday = date === today;
-    if (!followingToday) setLiveChartStatus("");
-    selectChartDate(date);
+function reloadChartSelection() {
+    cancelChartRequest();
+    window.clearTimeout(rolloverTimer);
+    chartModel = null;
+    chartAverageRange.hidden = true;
+    showChartMessage("Auslastungsdaten werden geladen …");
     loadChart();
 }
 
-renderSelectedChartDate();
-previousDateButton.addEventListener("click", () => changeChartDate(-1));
-nextDateButton.addEventListener("click", () => changeChartDate(1));
-
-window.setInterval(() => {
-    if (activeView !== "chart" || document.hidden || !followingToday || !liveSynchronized) return;
-    if (applicationDate() === selectedChartDate) {
-        renderChart(buildLiveChartModel(liveOccupancy, performance.now()));
+function saveChartFilters() {
+    try {
+        window.localStorage.setItem(chartStorageKey, JSON.stringify({
+            days: chartPeriod.querySelector("input:checked").value,
+            hourPreset: chartHourPreset,
+            customHours: customHourWindow
+        }));
+    } catch {
+        // The filters still work if the browser blocks storage.
     }
-}, 5000);
+}
+
+function restoreChartFilters() {
+    let saved;
+    try {
+        saved = JSON.parse(window.localStorage.getItem(chartStorageKey));
+    } catch {
+        // Use the default filters if the saved value cannot be read.
+    }
+
+    const days = saved?.days === "30" ? "30" : "14";
+    chartPeriod.querySelector(`input[value="${days}"]`).checked = true;
+    if (["all", "school", "custom"].includes(saved?.hourPreset)) chartHourPreset = saved.hourPreset;
+    const [start, end] = Array.isArray(saved?.customHours) ? saved.customHours : [];
+    if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end <= 24 && end > start) {
+        customHourWindow = [start, end];
+    }
+    chartHours.value = chartHourPreset;
+    [chartHourStart.value, chartHourEnd.value] = customHourWindow.map(String);
+    chartCustomHours.hidden = chartHourPreset !== "custom";
+}
+
+for (let hour = 0; hour <= 24; hour++) {
+    if (hour < 24) chartHourStart.add(new Option(hourLabel(hour), hour));
+    if (hour > 0) chartHourEnd.add(new Option(hourLabel(hour), hour));
+}
+restoreChartFilters();
+
+chartPeriod.addEventListener("change", () => {
+    saveChartFilters();
+    reloadChartSelection();
+});
+
+function updateChartHours() {
+    const custom = chartHours.value === "custom";
+    chartCustomHours.hidden = !custom;
+    const start = Number(chartHourStart.value);
+    const end = Number(chartHourEnd.value);
+    const invalid = custom && end <= start;
+    chartHourError.hidden = !invalid;
+    chartHourEnd.setAttribute("aria-invalid", String(invalid));
+    if (invalid) {
+        chartHourError.textContent = "Die Endzeit muss nach der Startzeit liegen.";
+        return;
+    }
+    const changedDaySet = (chartHourPreset === "school") !== (chartHours.value === "school");
+    chartHourPreset = chartHours.value;
+    if (custom) {
+        customHourWindow = [start, end];
+    } else {
+        [chartHourStart.value, chartHourEnd.value] = customHourWindow.map(String);
+    }
+    saveChartFilters();
+    if (changedDaySet) {
+        reloadChartSelection();
+    } else {
+        renderChart();
+    }
+}
+
+chartHours.addEventListener("change", updateChartHours);
+chartHourStart.addEventListener("change", updateChartHours);
+chartHourEnd.addEventListener("change", updateChartHours);
 
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden || activeView !== "chart" || !followingToday) return;
-    followApplicationDay();
-    if (!liveSynchronized) loadChart();
+    if (!document.hidden && activeView === "chart" && (!chartModel || performance.now() >= chartRefreshAt)) {
+        loadChart();
+    }
 });
 
 window.setInterval(() => {
     if (selectedSeatId !== null) showSeatDetails(selectedSeatId);
+    if (activeView === "list" && !document.hidden) {
+        entries.querySelectorAll("[data-occupied-since]").forEach(duration => {
+            duration.textContent = `Belegt seit ${formatElapsed(duration.dataset.occupiedSince)}`;
+        });
+    }
     document.querySelectorAll(".seat-marker").forEach(marker => {
         const seat = seatsData.find(item => Number(item.id) === Number(marker.dataset.seatId));
         if (seat) {
@@ -469,17 +490,9 @@ function connectSeatSocket() {
     socket.onmessage = event => {
         const seats = JSON.parse(event.data);
         if (!Array.isArray(seats)) return;
-        seatSocketReady = true;
         renderSnapshot(seats);
     };
     socket.onclose = () => {
-        seatSocketReady = false;
-        seatFingerprint = null;
-        if (activeView === "chart" && followingToday) {
-            cancelChartRequest();
-            liveSynchronized = false;
-            setLiveChartStatus("Live-Updates pausiert");
-        }
         window.setTimeout(connectSeatSocket, 2000);
     };
     socket.onerror = error => console.error("WebSocket-Fehler", error);

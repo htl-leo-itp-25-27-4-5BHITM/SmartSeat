@@ -43,28 +43,40 @@
     </section>
 
     <section id="chart-view" class="view" aria-labelledby="chart-heading" hidden>
-        <div class="chart-toolbar">
-            <div>
-                <h2 id="chart-heading">Stündliche Auslastung</h2>
-                <p>Prozentualer Anteil der belegten Zeit innerhalb jeder Stunde.</p>
-            </div>
-            <div class="date-navigation" aria-label="Datum auswählen">
-                <button id="previous-date" class="date-arrow" type="button"
-                        aria-label="Einen Tag zurück">&#8592;</button>
-                <time id="chart-date-label" class="chart-date-label"></time>
-                <button id="next-date" class="date-arrow" type="button"
-                        aria-label="Einen Tag vor">&#8594;</button>
+        <header class="chart-header">
+            <h2 id="chart-heading">Belegung im Zeitraum</h2>
+            <p id="chart-average-range" class="chart-period-range" role="status" hidden></p>
+        </header>
+        <div class="chart-filters">
+            <fieldset id="chart-period" class="chart-period-control">
+                <legend>Zeitraum</legend>
+                <div class="chart-period-options">
+                    <label><input type="radio" name="chart-period" value="14" checked><span>Letzte 14 Tage</span></label>
+                    <label><input type="radio" name="chart-period" value="30"><span>Letzte 30 Tage</span></label>
+                </div>
+            </fieldset>
+            <label>Uhrzeit
+                <select id="chart-hours">
+                    <option value="all">Ganztägig</option>
+                    <option value="school">Schulzeit (Mo–Fr, 07:00–22:00)</option>
+                    <option value="custom">Eigene Uhrzeiten</option>
+                </select>
+            </label>
+            <div id="chart-custom-hours" class="chart-filters" hidden>
+                <label>Von <select id="chart-hour-start" aria-describedby="chart-hour-error"></select></label>
+                <label>Bis <select id="chart-hour-end" aria-describedby="chart-hour-error"></select></label>
             </div>
         </div>
-        <p id="chart-live-status" role="status" hidden></p>
-        <div id="chart-message" class="chart-message" role="status" hidden>
-            Für dieses Datum sind keine abgeschlossenen Belegungsdaten verfügbar.
-        </div>
+        <p id="chart-hour-error" role="status" hidden></p>
+        <div id="chart-message" class="chart-message" role="status" hidden></div>
         <div id="chart-content" hidden>
             <div class="chart-container">
-                <canvas id="myChart" aria-label="Stündliche Auslastung in Prozent" role="img"></canvas>
+                <canvas id="myChart" aria-label="Durchschnittliche Belegung nach Uhrzeit in Prozent" role="img"></canvas>
             </div>
-            <div id="chart-values-accessible" class="sr-only"></div>
+            <details class="chart-values">
+                <summary>Stundenwerte anzeigen</summary>
+                <div id="chart-values-accessible"></div>
+            </details>
         </div>
     </section>
 </main>

@@ -59,7 +59,7 @@ The system SHALL deliver a complete current seat snapshot when a realtime connec
 - **THEN** the system sends a fresh complete snapshot before applying later incremental changes
 
 ### Requirement: Current occupancy duration
-The system SHALL show the non-negative elapsed duration of the current occupancy interval for an occupied seat, calculated from an unambiguous recorded interval start and the current time, and SHALL omit that duration for free or unknown seats.
+The system SHALL show the non-negative elapsed duration of the current occupancy interval for an occupied seat, calculated from an unambiguous recorded interval start and the current time, and SHALL omit that duration for free or unknown seats. The public List SHALL show the duration directly in the occupied seat's row and SHALL update it while the List is visible.
 
 #### Scenario: Newly occupied seat
 - **WHEN** a free seat becomes occupied and a user inspects it immediately
@@ -76,6 +76,15 @@ The system SHALL show the non-negative elapsed duration of the current occupancy
 #### Scenario: Seat becomes free
 - **WHEN** an occupied seat transitions to free
 - **THEN** the public view stops displaying an active occupancy duration for that seat
+
+#### Scenario: Scan the public List
+- **WHEN** a visitor opens the List with occupied, free, and unknown seats
+- **THEN** each occupied row with a recorded start displays its advancing duration without opening seat details
+- **AND** free and unknown rows omit the duration
+
+#### Scenario: Seat state changes while the List is visible
+- **WHEN** a live seat update sets or clears a seat's active occupancy interval
+- **THEN** the row starts showing the corresponding duration for a valid occupied interval or removes it when the seat is no longer occupied
 
 ### Requirement: Public view navigation state
 The system SHALL keep the Map, List, and Chart views available and SHALL visibly and programmatically identify which view is active.

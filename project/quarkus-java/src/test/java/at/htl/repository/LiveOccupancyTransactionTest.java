@@ -1,6 +1,7 @@
 package at.htl.repository;
 
 import at.htl.model.Duration;
+import at.htl.model.History;
 import at.htl.model.Seat;
 import at.htl.repository.dto.LiveOccupancyDTO;
 import at.htl.sockets.SeatWebSocket;
@@ -12,9 +13,11 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 
+import static io.restassured.RestAssured.given;
 import static io.restassured.RestAssured.when;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
@@ -23,6 +26,7 @@ import static org.mockito.Mockito.*;
 
 @QuarkusTest
 class LiveOccupancyTransactionTest {
+    private static final String AVERAGE_PATH = "/api/dashboard/history/occupancy/average";
     @Inject SeatRepository repository;
     @Inject HistoryRepository history;
     @Inject EntityManager em;
@@ -98,6 +102,43 @@ class LiveOccupancyTransactionTest {
         } finally {
             removeSeat(seatId);
         }
+    }
+
+    @Test
+    void averageEndpointReturnsCatalogAndCompletedTimeClippedToLocalDates() {
+        LocalDate today = LocalDate.now(clock);
+        long seatId = addSeat();
+        try {
+            String averageSeconds = "seats.find { it.id == " + seatId + " }.averageSeconds";
+            given().queryParam("days", 30).queryParam("daySet", "weekdays")
+                    .get(AVERAGE_PATH).then().statusCode(200)
+                    .body("firstDate", is(today.minusDays(30).toString()))
+                    .body("lastDate", is(today.minusDays(1).toString()))
+                    .body("timeZone", is(clock.getZone().getId()))
+                    .body(averageSeconds + "[9]", is(0f));
+
+            QuarkusTransaction.requiringNew().run(() -> {
+                Seat seat = em.find(Seat.class, seatId);
+                em.persist(new History(seat, 840, today.atTime(0, 7)));
+                em.persist(new History(seat, 840, today.atTime(9, 7)));
+            });
+            given().queryParam("days", 14).queryParam("daySet", "all")
+                    .get(AVERAGE_PATH).then().statusCode(200)
+                    .header("Cache-Control", is("no-store"))
+                    .body("firstDate", is(today.minusDays(14).toString()))
+                    .body(averageSeconds + "[23]", is(30f))
+                    .body(averageSeconds + "[0]", is(0f))
+                    .body(averageSeconds + "[9]", is(0f));
+        } finally {
+            removeSeat(seatId);
+        }
+    }
+
+    @Test
+    void averageEndpointRejectsUnsupportedAndMissingParameters() {
+        when().get(AVERAGE_PATH).then().statusCode(400);
+        given().queryParam("days", 15).queryParam("daySet", "all").get(AVERAGE_PATH).then().statusCode(400);
+        given().queryParam("days", 14).queryParam("daySet", "weekend").get(AVERAGE_PATH).then().statusCode(400);
     }
 
     private void assertReleasePublishesSavedHistory(long seatId) {

@@ -40,7 +40,7 @@ The system SHALL return the number of completed occupancy intervals for each con
 - **THEN** the system rejects it as a client error without running the aggregation
 
 ### Requirement: Hourly utilization
-The system SHALL calculate each seat's completed-history hourly utilization as the sum of overlap between its completed occupancy intervals and each local clock hour, capped at one hour of utilization per seat-hour. Today's public Chart SHALL also include elapsed active occupancy as specified by Live hourly utilization for today.
+The system SHALL calculate each seat's completed-history hourly utilization as the sum of overlap between its completed occupancy intervals and each local clock hour, capped at one hour of utilization per seat-hour. The existing per-date history and live occupancy snapshot reads SHALL remain available to API clients.
 
 #### Scenario: Interval crosses an hour boundary
 - **WHEN** an interval overlaps two clock hours
@@ -76,15 +76,15 @@ All date-based history queries and hourly calculations SHALL use one configured 
 - **THEN** daily and hourly analytics assign it according to the configured application time zone
 
 ### Requirement: Understandable analytics presentation
-The system SHALL present hourly utilization as a percentage from 0 through 100, identify the time and utilization units, and explain that the value represents occupied time within each seat-hour.
+The system SHALL present hourly utilization as a percentage from 0 through 100 and label the plot as the average recorded occupancy per hour.
 
 #### Scenario: Display hourly utilization
-- **WHEN** analytics for a date are available
+- **WHEN** analytics for a rolling period are available
 - **THEN** the chart labels its time axis, identifies utilization as a percentage, and associates every series with the catalog seat display name
 
 #### Scenario: No analytics for date
-- **WHEN** the selected date has no completed occupancy data and no active occupancy interval eligible to contribute to its live chart
-- **THEN** the analytics view shows an explicit no-data message rather than a misleading zero-valued chart or an internal error
+- **WHEN** the selected period and time filter contain no recorded occupancy
+- **THEN** the Chart shows an explicit no-data message with the selected dates
 
 ### Requirement: Accessible analytics values
 Every value represented graphically SHALL also be obtainable without precise pointer hovering, and the presentation SHALL remain usable when series values differ substantially.
@@ -101,38 +101,52 @@ Every value represented graphically SHALL also be obtainable without precise poi
 - **WHEN** one displayed value is substantially larger than another
 - **THEN** both values remain discoverable and are not made unreachable by the larger visual mark
 
-### Requirement: Live hourly utilization for today
-The public Chart SHALL include the elapsed portion of active occupancy intervals alongside completed intervals when the selected date is today in the configured application time zone. It SHALL use each seat's recorded occupancy start and include only elapsed time up to the current estimate of server time. The combined value SHALL use the existing one-hour denominator and 100 percent cap for each seat-hour. While today's Chart is visible and synchronized, it SHALL update graphical and accessible values from the same data approximately every five seconds using data already available in the browser.
+### Requirement: Rolling averages by local clock hour
+The public Chart SHALL offer two periods in the configured application time zone, the last 14 and 30 complete local calendar days. The last 14 days SHALL be the default. A rolling period SHALL end at the start of today. The Chart SHALL prominently display the inclusive first and last dates for the active period, including when no occupancy was recorded.
 
-#### Scenario: Today's first session is in progress
-- **WHEN** a seat with zero completed occupancy in the 14:00 hour becomes occupied at 14:10 and remains occupied at 14:25 in the application time zone
-- **THEN** the displayed 14:00 utilization reaches 25 percent on the corresponding update, including when the date has no completed history
+For each catalog seat and clock hour, the system SHALL average the eligible days' occupied time from completed history in that hour. It SHALL use the existing hourly overlap measure and daily one-hour cap. An eligible day with no recorded occupancy for that seat-hour contributes zero. A clock hour skipped by a daylight-saving transition contributes no sample on that day. A repeated clock hour contributes one capped sample. The Chart SHALL provide the same mean as utilization percent and as average occupied minutes per hour through chart inspection and accessible textual values.
 
-#### Scenario: Occupancy crosses an hour or date boundary
-- **WHEN** an active interval overlaps more than one local hour or starts before the selected day
-- **THEN** only time within today's boundaries contributes and each occupied portion is assigned to its corresponding local hour
+#### Scenario: Average the same hour across two weeks
+- **WHEN** Last 14 days and All day are selected and a seat records 30 occupied minutes in the 09:00 hour on seven of the 14 days and zero on the other seven
+- **THEN** the seat's 09:00 value represents an average of 15 occupied minutes, or 25 percent
+- **AND** the 09:00 value covers the hour from 09:00 to 10:00
 
-#### Scenario: Timer runs without an occupancy change
-- **WHEN** the chart's five-second update runs or a seat snapshot changes only sensor health data
-- **THEN** the update triggers zero REST requests for chart data
+#### Scenario: Use the last 30 complete days
+- **WHEN** Last 30 days is selected
+- **THEN** the date range begins 30 local calendar days before today and ends yesterday
+- **AND** an interval that has completed and crosses either edge contributes only its overlap with eligible hours inside the range
+- **AND** an interval still in progress contributes after its completed history is saved
 
-#### Scenario: Session completes with the chart open
-- **WHEN** an active session ends and its history is saved
-- **THEN** the chart retains its last rendered values until it can replace the provisional contribution with saved history in one update
-- **AND** the completed interval contributes once to the resulting value
+#### Scenario: Change the period
+- **WHEN** a visitor switches from Last 14 days to Last 30 days
+- **THEN** the selected control and displayed date range identify the new period
 
-#### Scenario: User selects a historical date
-- **WHEN** the selected date is earlier than today in the application time zone
-- **THEN** the chart shows completed intervals for that date and the live timer does not change the displayed values
+#### Scenario: Clock change within the period
+- **WHEN** the range includes a skipped or repeated local hour
+- **THEN** the skipped hour is omitted from its denominator on that date and the repeated hour counts as one sample with the existing one-hour cap
 
-#### Scenario: Today's chart remains open through midnight
-- **WHEN** the application time zone enters a new local day while the user is viewing today's live chart
-- **THEN** the chart follows the new date and includes only the portion of an ongoing interval that falls in the new day
+### Requirement: Chart time filters
+The public Chart SHALL offer All day, School hours, and a custom range of whole local clock hours. All day SHALL be the default and include all days and all 24 hour labels from 00:00 through 23:00. School hours SHALL include Monday through Friday and hour starts at or after 07:00 and before 22:00. A custom range SHALL include all calendar days and use an inclusive start and exclusive end within one local day. The Chart SHALL use the same selected hours for the plot, chart inspection, and accessible text. It SHALL store and restore the active period, hour preset, and last valid custom bounds in browser-local storage when available.
 
-### Requirement: Live chart synchronization status
-The public Chart SHALL show a textual Live status for today once it has a current seat connection and synchronized data. If the connection is interrupted or resynchronization fails, the chart SHALL report that live updates are paused and SHALL retain the last rendered values for the selected date if available. Live updates SHALL resume after a fresh seat snapshot and synchronized analytics data are available.
+#### Scenario: School-hours average
+- **WHEN** Last 14 days and School hours are selected
+- **THEN** the Chart shows hourly buckets from 07:00–08:00 through 21:00–22:00
+- **AND** Saturdays and Sundays contribute neither occupied time nor samples to the average
 
-#### Scenario: Connection interruption and recovery
-- **WHEN** the seat connection drops while today's chart is live and a session ends during the interruption
-- **THEN** the chart retains its last displayed values with a paused status and stops advancing active time
-- **AND** it resumes from current data after reconnecting, including the newly completed interval exactly once
+#### Scenario: Custom hours
+- **WHEN** a visitor selects a custom range from 09:00 until 12:00
+- **THEN** the Chart exposes the 09:00, 10:00, and 11:00 buckets for all calendar days in scope
+- **AND** an end at 24:00 includes the 23:00 bucket
+
+#### Scenario: Invalid custom hours
+- **WHEN** the custom end is at or before the start
+- **THEN** the Chart displays a validation message and retains the prior valid selection
+
+#### Scenario: Restore filters after reload
+- **WHEN** a visitor changes the period or hour filter and reloads the page
+- **THEN** opening the Chart restores the saved period and preset and uses them for the first chart request
+- **AND** the last valid custom bounds remain available when the visitor selects Custom
+
+#### Scenario: Unavailable saved filters
+- **WHEN** stored settings are unreadable or contain an invalid selection
+- **THEN** the Chart uses defaults for the unavailable selections and its controls remain usable

@@ -157,13 +157,55 @@ h1, h2, h3, p { margin-top: 0; }
 .seat-entry small { opacity: 0.85; font-size: 1rem; }
 .state-badge { flex: 0 0 auto; border-radius: 999px; padding: 0.55rem 0.8rem; font-size: 0.95rem; }
 
-.chart-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1rem; }
-.chart-toolbar h2 { margin-bottom: 0.35rem; }
-.chart-toolbar p { margin-bottom: 0; }
-.date-navigation { display: grid; grid-template-columns: 3rem minmax(12rem, auto) 3rem; align-items: center; gap: 0.6rem; }
-.date-arrow { min-height: 3rem; border: 2px solid #fff; border-radius: 999px; color: #fff; background: rgba(255,255,255,0.12); font-size: 1.35rem; font-weight: 700; }
-.date-arrow:hover { background: rgba(255,255,255,0.24); }
-.chart-date-label { text-align: center; font-weight: 700; white-space: nowrap; }
+.chart-header { margin-bottom: 1rem; }
+.chart-header h2 { margin-bottom: 0.35rem; }
+.chart-period-range {
+    margin: 0;
+    color: #c7edff;
+    font-size: clamp(1.25rem, 3.2vw, 2rem);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.chart-period-control { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.chart-period-control legend { padding: 0; margin-bottom: 0.35rem; }
+.chart-period-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    border: 1px solid #adc2cc;
+    border-radius: 0.5rem;
+    background: #203540;
+}
+.chart-period-options label { flex: 1 1 auto; }
+.chart-period-control input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.chart-period-control span {
+    display: grid;
+    place-items: center;
+    min-height: calc(2.75rem - 2px);
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.45rem;
+    cursor: pointer;
+}
+.chart-period-control input:checked + span { background: #c7edff; color: #153341; font-weight: 700; }
+.chart-period-control input:focus-visible + span { outline: 3px solid #ffe66d; outline-offset: 2px; }
+.chart-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; min-width: 0; }
+.chart-filters > label { display: grid; gap: 0.35rem; max-width: 100%; }
+.chart-filters select {
+    min-height: 2.75rem;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.5rem;
+    border: 1px solid #adc2cc;
+    border-radius: 0.5rem;
+    background: #203540;
+    color: #fff;
+    font: inherit;
+}
+#chart-hour-error { color: #ffe66d; }
+.chart-message,
+.chart-container,
+.chart-values { margin-top: 1rem; }
+.chart-values summary { cursor: pointer; }
 .chart-message { min-height: 12rem; display: grid; place-items: center; text-align: center; font-size: 1.2rem; }
 .chart-container { height: min(34rem, 62vh); min-height: 22rem; border-radius: 1.25rem; padding: 1rem; background: #203540; }
 
@@ -192,8 +234,6 @@ h1, h2, h3, p { margin-top: 0; }
     #nav-left { justify-content: center; }
     #btns { width: 100%; gap: 0.4rem; }
     .view-button { flex: 1; min-width: 0; padding-inline: 0.55rem; }
-    .chart-toolbar { align-items: stretch; flex-direction: column; }
-    .date-navigation { grid-template-columns: 3rem 1fr 3rem; }
     .chart-container { min-height: 19rem; height: 55vh; }
     .seat-entry { min-height: 0; padding: 1rem 1.1rem; }
     .seat-entry strong { font-size: 1.1rem; }
