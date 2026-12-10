@@ -122,6 +122,25 @@ test('stays pending before first cutover or while unattended mode is disabled', 
     assert.deepEqual(f.calls, []);
 });
 
+test('requires a verified, idle recovery checkpoint to enable unattended delivery', async t => {
+    const f = fixture(t);
+    const state = {...f.store.read(), unattendedEnabled: false};
+    const controller = f.controller();
+    f.store.write({...state, supervisedAccepted: false});
+    assert.equal((await controller.enableUnattended()).outcome, 'verified cutover and rehearsed recovery required');
+    f.store.write({...state, deployed: {...f.current, rehearsed: false}});
+    assert.equal((await controller.enableUnattended()).outcome, 'verified cutover and rehearsed recovery required');
+    f.store.write({...state, active: {release: f.early, phase: 'verifying'}});
+    assert.equal((await controller.enableUnattended()).outcome, 'another release is pending');
+    assert.equal((await controller.promote(f.early.image)).outcome, 'deployment pending');
+    assert.deepEqual(f.calls, []);
+    f.store.write(state);
+    assert.equal((await controller.enableUnattended()).outcome, 'unattended release enabled');
+    const restarted = f.controller();
+    assert.equal(restarted.status().unattendedEnabled, true);
+    assert.equal((await restarted.promote(f.early.image)).outcome, 'verified');
+});
+
 test('requires both checkpoint fallbacks before reserving first cutover', async t => {
     const f = fixture(t);
     const preFallback = release('a', 1);

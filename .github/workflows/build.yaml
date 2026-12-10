@@ -179,7 +179,7 @@ jobs:
             "ghcr.io/example/smartseat@sha256:$(printf '%064d' 0)" smartseat.example nginx |
             docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0-alpine@sha256:6b90a5f23d846140ce0194fe050b1995e546eba938f3a6bf10c039dd5e24588f -strict -summary
       - name: Test release serialization and recovery
-        run: node --test deployment/leocloud/release-state.test.mjs
+        run: node --test deployment/leocloud/*.test.mjs
       - name: Build candidate, migrator and simulator
         run: |
           docker build --platform linux/amd64 --provenance=false \
@@ -242,6 +242,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.registry.outputs.image }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -254,8 +256,10 @@ jobs:
           done
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' smartseat:candidate)" = "$GITHUB_SHA"
       - name: Publish and verify the registry digest
+        id: registry
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ORIGIN: ${{ vars.SMARTSEAT_RELEASE_ORIGIN }}
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           publish() {
@@ -277,9 +281,37 @@ jobs:
           jq -n --arg commit "$GITHUB_SHA" --arg image "$image" --arg id "$(cat candidate.id)" \
             --arg migrator "$migrator" --arg executor "$executor" --arg fallback "$fallback" \
             '{commit: $commit, image: $image, imageId: $id, migrator: $migrator, executor: $executor, legacyFallback: $fallback, deployment: "pending"}' > release.json
-          printf 'Image `%s`\n\nProduction deployment pending.\n' "$image" >> "$GITHUB_STEP_SUMMARY"
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+          printf 'Published image `%s`.\n' "$image" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "$RELEASE_ORIGIN" ]]; then
+            printf '\nProduction deployment pending. The LeoCloud release route is unconfigured.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: smartseat-release
           path: release.json
           if-no-files-found: error
+  Deploy:
+    name: LeoCloud production release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SMARTSEAT_RELEASE_ORIGIN != ''
+    needs: Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    environment:
+      name: production
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Request and record the verified LeoCloud release
+        env:
+          SMARTSEAT_RELEASE_ORIGIN: ${{ vars.SMARTSEAT_RELEASE_ORIGIN }}
+          SMARTSEAT_DELIVERY_TOKEN: ${{ secrets.SMARTSEAT_DELIVERY_TOKEN }}
+          SMARTSEAT_RELEASE_IMAGE: ${{ needs.Publish.outputs.image }}
+        run: node deployment/leocloud/deliver.mjs
