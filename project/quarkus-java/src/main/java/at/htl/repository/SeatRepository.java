@@ -60,7 +60,7 @@ public class SeatRepository {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         if (seat.hasTrustedOccupancy()) {
             completeAtDeadline(seat, now, getDuration());
-        } else if (!seat.getStatus()) {
+        } else if (!seat.getStatus() && !seat.isAwaitingFirstReport()) {
             preserveIncompleteOccupancy(seat, now);
         }
         if (seat.getStatus() || !seat.hasTrustedOccupancy()) {
@@ -72,8 +72,15 @@ public class SeatRepository {
     }
 
     @Transactional
-    public boolean sensorExists(long seatId) {
-        return em.find(Seat.class, seatId) != null;
+    public boolean acceptHeartbeat(long seatId) {
+        Seat seat = em.find(Seat.class, seatId, LockModeType.PESSIMISTIC_WRITE);
+        if (seat == null) {
+            return false;
+        }
+        if (seat.isAwaitingFirstReport()) {
+            seat.setStatus(true);
+        }
+        return true;
     }
 
     @Scheduled(every = "1s", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
@@ -154,7 +161,9 @@ public class SeatRepository {
     private void setOccupancy(Seat seat, boolean occupied) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         if ("UNKNOWN".equals(seat.occupancyState())) {
-            preserveIncompleteOccupancy(seat, now);
+            if (!seat.isAwaitingFirstReport()) {
+                preserveIncompleteOccupancy(seat, now);
+            }
             clearOccupancy(seat);
         } else if (seat.hasTrustedOccupancy()) {
             completeAtDeadline(seat, now, getDuration());
@@ -186,7 +195,7 @@ public class SeatRepository {
         return em.createQuery("""
                 select count(s)
                 from Seat s
-                where s.status = true
+                where s.status = true and s.freeStateConfirmed = true
                 """, Long.class)
                 .getSingleResult();
     }
@@ -198,7 +207,7 @@ public class SeatRepository {
                 from Seat c
                 join SeatLocation se on c.location.id = se.id
                 where lower(se.floor) like lower(:floor)
-                and c.status = true
+                and c.status = true and c.freeStateConfirmed = true
                 """, Long.class);
 
         query.setParameter("floor", floor);

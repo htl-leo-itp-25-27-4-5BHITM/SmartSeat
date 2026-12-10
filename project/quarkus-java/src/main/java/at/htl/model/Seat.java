@@ -1,5 +1,6 @@
 package at.htl.model;
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.time.Instant;
 
@@ -17,6 +18,10 @@ public class Seat {
 
     @Column(name = "unoccupied")
     private Boolean status;
+
+    @Column(name = "free_state_confirmed", nullable = false)
+    @ColumnDefault("false")
+    private boolean freeStateConfirmed;
 
     private Instant occupiedSince;
     private Instant lastAcceptedOccupancy;
@@ -43,11 +48,12 @@ public class Seat {
 
 
     public boolean getStatus() {
-        return Boolean.TRUE.equals(status);
+        return Boolean.TRUE.equals(status) && freeStateConfirmed;
     }
 
     public void setStatus(boolean status) {
         this.status = status;
+        this.freeStateConfirmed = status;
     }
 
 
@@ -86,6 +92,11 @@ public class Seat {
     public boolean hasTrustedOccupancy() {
         return Boolean.FALSE.equals(status) && occupiedSince != null && lastAcceptedOccupancy != null
                 && !lastAcceptedOccupancy.isBefore(occupiedSince);
+    }
+
+    public boolean isAwaitingFirstReport() {
+        return !freeStateConfirmed && !Boolean.FALSE.equals(status)
+                && occupiedSince == null && lastAcceptedOccupancy == null;
     }
 
     public String occupancyState() {

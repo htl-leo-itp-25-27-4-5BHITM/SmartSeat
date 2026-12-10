@@ -1,7 +1,9 @@
 package at.htl.repository;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletableFuture;
@@ -15,14 +17,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SensorRepositoryTransactionTest {
     @Inject SeatRepository repository;
     @Inject SensorHealthConfig config;
+    @Inject EntityManager em;
 
     @Test
-    void sensorLookupActivatesItsOwnTransactionOnWorkerThread() {
-        boolean configured = CompletableFuture.supplyAsync(() -> repository.sensorExists(1L)).join();
-        boolean unknown = CompletableFuture.supplyAsync(() -> repository.sensorExists(999L)).join();
+    void firstHeartbeatConfirmsASeatAcrossTransactionsAndIncludesItInFreeCounts() {
+        long countBefore = repository.getUnoccupiedCount();
+        long floorCountBefore = repository.getUnoccupiedByFloor("2OG");
+        assertEquals("UNKNOWN", seatFiveState());
 
-        assertTrue(configured);
-        assertFalse(unknown);
+        try {
+            assertTrue(CompletableFuture.supplyAsync(() -> repository.acceptHeartbeat(5L)).join());
+            assertFalse(CompletableFuture.supplyAsync(() -> repository.acceptHeartbeat(999L)).join());
+
+            assertEquals("FREE", seatFiveState());
+            assertEquals(countBefore + 1, repository.getUnoccupiedCount());
+            assertEquals(floorCountBefore + 1, repository.getUnoccupiedByFloor("2OG"));
+        } finally {
+            QuarkusTransaction.requiringNew().run(() -> em.createQuery(
+                    "update Seat s set s.freeStateConfirmed = false where s.id = 5").executeUpdate());
+        }
+    }
+
+    private String seatFiveState() {
+        return QuarkusTransaction.requiringNew().call(() -> repository.getSeatByFloor("2OG").stream()
+                .filter(seat -> seat.id() == 5L).findFirst().orElseThrow().state());
     }
 
     @Test

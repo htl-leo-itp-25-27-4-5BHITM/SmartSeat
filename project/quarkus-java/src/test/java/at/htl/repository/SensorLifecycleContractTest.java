@@ -31,7 +31,7 @@ class SensorLifecycleContractTest {
     private final SensorHealthConfig healthConfig = new SensorHealthConfig();
     private final EntityManager em = mock(EntityManager.class);
     private final Clock clock = mock(Clock.class);
-    private final Seat seat = new Seat("Test seat", true);
+    private final Seat seat = new Seat();
     private final Instant start = Instant.parse("2026-10-19T08:00:00Z");
 
     @BeforeEach
@@ -140,11 +140,13 @@ class SensorLifecycleContractTest {
     }
 
     @Test
-    void heartbeatAndHealthAgeNeverMutateOccupancyOrHistory() {
+    void firstHeartbeatConfirmsAvailabilityWithoutMutatingOccupancyIntervalsOrHistory() {
         at(0);
-        when(em.find(Seat.class, 1L)).thenReturn(seat);
+        assertEquals("UNKNOWN", seat.occupancyState());
+        deliver(service, "{\"messageType\":\"heartbeat\",\"data\":{\"id\":\"1\"}}", true);
+        assertEquals("UNKNOWN", seat.occupancyState());
         heartbeat();
-        assertTrue(seat.getStatus());
+        assertEquals("FREE", seat.occupancyState());
         assertNull(seat.getOccupiedSince());
         verify(em, never()).persist(any());
         verify(health).recordAccepted(1L, true);
@@ -156,6 +158,7 @@ class SensorLifecycleContractTest {
         heartbeat();
         assertFalse(seat.getStatus());
         assertEquals(start.plusSeconds(1), seat.getOccupiedSince());
+        assertEquals(start.plusSeconds(1), seat.getLastAcceptedOccupancy());
         verify(em, never()).persist(any());
     }
 }
