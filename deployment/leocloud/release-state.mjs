@@ -135,7 +135,9 @@ export function releaseController({store, approved, contains, rollout, smoke, no
 
     async function request(image, operator) {
         const state = store.read();
-        if (!state?.supervisedAccepted) return {outcome: 'deployment pending'};
+        if (!state?.supervisedAccepted || (!operator && !state.unattendedEnabled)) {
+            return {outcome: 'deployment pending'};
+        }
         if (state.active) {
             expire(state);
             if (operator && image === state.deployed.image && ['pending', 'escalated'].includes(state.active.phase)) {
@@ -147,8 +149,6 @@ export function releaseController({store, approved, contains, rollout, smoke, no
             if (state.active.release.image !== image) return {outcome: 'another release is pending'};
             return resume(state, operator);
         }
-        if (!operator && !state.unattendedEnabled) return {outcome: 'deployment pending'};
-
         const releases = approved();
         const release = releases.find(record => record.image === image);
         if (!validRelease(release) || !(await contains('main', release.commit))) return {outcome: 'not approved'};
@@ -223,10 +223,24 @@ export function releaseController({store, approved, contains, rollout, smoke, no
         return {outcome: completed ? 'verified' : 'recovered'};
     }
 
+    function enableUnattended() {
+        const state = store.read();
+        if (!state?.supervisedAccepted || state.deployed.rehearsed !== true) {
+            return {outcome: 'verified cutover and rehearsed recovery required'};
+        }
+        if (state.cutover || state.active) return {outcome: 'another release is pending'};
+        if (!state.unattendedEnabled) {
+            state.unattendedEnabled = true;
+            store.write(state);
+        }
+        return {outcome: 'unattended release enabled'};
+    }
+
     return {
         promote: (image, operator = false) => serial(() => request(image, operator)),
         reserveCutover: plan => serial(() => reserveCutover(plan)),
         finishCutover: (image, schema) => serial(() => finishCutover(image, schema)),
+        enableUnattended: () => serial(enableUnattended),
         status: () => store.read(),
         tick: () => serial(() => expire(store.read()))
     };

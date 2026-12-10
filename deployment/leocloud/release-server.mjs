@@ -126,7 +126,8 @@ const server = createServer(async (request, response) => {
         if (cutover) {
             if (body?.action === 'reserve') return reply(response, 200, await controller.reserveCutover(body.plan));
             if (body?.action === 'finish') return reply(response, 200, await controller.finishCutover(body.image, body.schema));
-            return reply(response, 400, {outcome: 'expected reserve or finish'});
+            if (body?.action === 'enable-unattended') return reply(response, 200, await controller.enableUnattended());
+            return reply(response, 400, {outcome: 'expected reserve, finish or enable-unattended'});
         }
         if (!body || Object.keys(body).length !== 1 || typeof body.image !== 'string'
                 || !body.image.startsWith(imagePrefix) || !/^[a-f0-9]{64}$/.test(body.image.slice(imagePrefix.length))) {
