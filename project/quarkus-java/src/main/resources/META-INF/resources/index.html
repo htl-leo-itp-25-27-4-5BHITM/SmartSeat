@@ -19,8 +19,6 @@
     <nav id="btns" aria-label="Ansicht wählen">
         <button id="view-map" class="view-button active" type="button" data-view="map"
                 aria-controls="map-view" aria-pressed="true">Map</button>
-        <button id="view-list" class="view-button" type="button" data-view="list"
-                aria-controls="list-view" aria-pressed="false">List</button>
         <button id="view-chart" class="view-button" type="button" data-view="chart"
                 aria-controls="chart-view" aria-pressed="false">Chart</button>
     </nav>
@@ -33,13 +31,8 @@
         <div id="floor-maps" aria-live="polite"></div>
         <aside id="seat-details" class="seat-details" aria-live="polite">
             <h2>Kojendetails</h2>
-            <p>Wählen Sie eine Koje per Maus oder Tastatur aus.</p>
+            <p>Wählen Sie eine Koje aus.</p>
         </aside>
-    </section>
-
-    <section id="list-view" class="view" aria-labelledby="list-heading" hidden>
-        <h2 id="list-heading">Alle Sitzplätze</h2>
-        <div id="entries"></div>
     </section>
 
     <section id="chart-view" class="view" aria-labelledby="chart-heading" hidden>
@@ -70,13 +63,16 @@
         <p id="chart-hour-error" role="status" hidden></p>
         <div id="chart-message" class="chart-message" role="status" hidden></div>
         <div id="chart-content" hidden>
-            <div class="chart-container">
-                <canvas id="myChart" aria-label="Durchschnittliche Belegung nach Uhrzeit in Prozent" role="img"></canvas>
+            <div id="chart-graphics" class="chart-container" hidden>
+                <ul id="chart-legend" class="chart-legend" aria-label="Datenreihen"></ul>
+                <div class="chart-plot">
+                    <canvas id="myChart" aria-label="Durchschnittliche Belegung nach Uhrzeit in Prozent" role="img"></canvas>
+                </div>
             </div>
-            <details class="chart-values">
-                <summary>Stundenwerte anzeigen</summary>
-                <div id="chart-values-accessible"></div>
-            </details>
+            <div class="chart-inspection">
+                <label>Stunde prüfen <select id="chart-inspected-hour"></select></label>
+                <div id="chart-hour-readout" aria-live="polite"></div>
+            </div>
         </div>
     </section>
 </main>

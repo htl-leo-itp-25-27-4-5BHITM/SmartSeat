@@ -19,14 +19,25 @@ The system SHALL allow a user to view seat availability without signing in.
 
 ### Requirement: Seat availability presentation
 The system SHALL present each configured seat with its stable identifier, display name, floor, wing, and canonical state of `FREE`, `OCCUPIED`, or `UNKNOWN`.
+The Map SHALL place a marker only when both of the seat's coordinates are finite numeric values from zero through one, inclusive. It SHALL provide a selectable text entry when either coordinate is invalid.
 
 #### Scenario: Display free and occupied seats
 - **WHEN** the current catalog contains seats in free and occupied states
-- **THEN** the map and list distinguish those states consistently and provide a textual state indicator in addition to color
+- **THEN** the Map distinguishes those states and provides a textual state indicator in addition to marker color
 
 #### Scenario: Display unknown state
 - **WHEN** the system cannot establish a trustworthy current state for a configured seat
 - **THEN** the public view identifies the seat as `UNKNOWN` rather than reporting it as free
+
+#### Scenario: Inspect a seat without a map position
+- **WHEN** either map coordinate for a configured seat is missing or invalid
+- **THEN** its floor panel presents a selectable text entry with the seat name and state
+- **AND** the seat contributes to its floor count according to its state
+- **AND** activating the entry opens its seat details
+
+#### Scenario: Place a seat with a zero coordinate
+- **WHEN** one map coordinate is zero and both coordinates are valid
+- **THEN** the Map displays the seat at its configured position
 
 ### Requirement: Location filtering and counts
 The system SHALL present every configured floor in a separately labeled map in the default public map view, SHALL allow a location-specific entry point to focus the requested location, and SHALL calculate each displayed free-seat count from the same seat dataset shown for that location.
@@ -58,8 +69,8 @@ The system SHALL deliver a complete current seat snapshot when a realtime connec
 - **WHEN** a client restores a lost realtime connection
 - **THEN** the system sends a fresh complete snapshot before applying later incremental changes
 
-### Requirement: Current occupancy duration
-The system SHALL show the non-negative elapsed duration of the current occupancy interval for an occupied seat, calculated from an unambiguous recorded interval start and the current time, and SHALL omit that duration for free or unknown seats. The public List SHALL show the duration directly in the occupied seat's row and SHALL update it while the List is visible.
+### Requirement: Current occupancy duration for the selected seat
+The system SHALL show the non-negative elapsed duration of the current occupancy interval in the selected seat's Map details, calculated from an unambiguous recorded interval start and the current time. It SHALL show the duration only for an occupied seat with a valid start and SHALL update it as time passes while the Map is visible.
 
 #### Scenario: Newly occupied seat
 - **WHEN** a free seat becomes occupied and a user inspects it immediately
@@ -74,24 +85,36 @@ The system SHALL show the non-negative elapsed duration of the current occupancy
 - **THEN** the displayed duration continues from the original interval start instead of restarting
 
 #### Scenario: Seat becomes free
-- **WHEN** an occupied seat transitions to free
+- **WHEN** a selected occupied seat transitions to free
 - **THEN** the public view stops displaying an active occupancy duration for that seat
 
-#### Scenario: Scan the public List
-- **WHEN** a visitor opens the List with occupied, free, and unknown seats
-- **THEN** each occupied row with a recorded start displays its advancing duration without opening seat details
-- **AND** free and unknown rows omit the duration
+### Requirement: Persistent seat selection on the Map
+The Map SHALL select a single seat on pointer or keyboard activation. It SHALL expose the selected state visibly and programmatically for a marker or a text entry. A selected marker SHALL retain its occupancy color and have a visible white outline. The seat details SHALL show the selected seat.
 
-#### Scenario: Seat state changes while the List is visible
-- **WHEN** a live seat update sets or clears a seat's active occupancy interval
-- **THEN** the row starts showing the corresponding duration for a valid occupied interval or removes it when the seat is no longer occupied
+#### Scenario: Activate a seat
+- **WHEN** a visitor clicks, taps, or activates a seat with Enter or Space
+- **THEN** the seat becomes selected and its details appear
+- **AND** any previous seat selection is cleared
+
+#### Scenario: Move pointer or keyboard focus
+- **WHEN** a visitor moves the pointer or keyboard focus to a different seat without activating it
+- **THEN** the selected seat and its details stay the same
+- **AND** keyboard focus remains visible and distinguishable from selection
+
+#### Scenario: Receive a live snapshot
+- **WHEN** a new snapshot contains the selected seat's stable identifier
+- **THEN** the selection remains on that seat and its map control and details reflect the new snapshot
+
+#### Scenario: Selected seat leaves the catalog
+- **WHEN** a new snapshot no longer contains the selected seat
+- **THEN** the Map clears the selection and shows its initial seat details prompt
 
 ### Requirement: Public view navigation state
-The system SHALL keep the Map, List, and Chart views available and SHALL visibly and programmatically identify which view is active.
+The system SHALL offer Map and Chart as the only public views and SHALL visibly and programmatically identify which view is active. The Map SHALL be the default view.
 
 #### Scenario: Switch public view
-- **WHEN** a user activates Map, List, or Chart
-- **THEN** only the selected view is presented as current and its navigation control is visually distinct from the other controls
+- **WHEN** a user activates Map or Chart
+- **THEN** only the selected view is presented as current and its navigation control is visually distinct from the other control
 
 #### Scenario: Keyboard navigation
 - **WHEN** a keyboard user moves through and activates the public navigation controls
@@ -109,8 +132,8 @@ The public availability interface SHALL keep floor labels, seat states, counts, 
 - **THEN** the maps stack vertically without clipping content or requiring horizontal page scrolling
 
 #### Scenario: Seat details without hover
-- **WHEN** a user cannot or does not use pointer hover
-- **THEN** the seat name, state, and active duration remain available through focus, activation, or equivalent visible text
+- **WHEN** a user activates a seat marker or text entry using the keyboard
+- **THEN** the Map displays the seat name and state, along with the active duration when a valid occupancy interval is available
 
 ### Requirement: Location-specific QR entry
 The system SHALL support QR-code URLs that open the public availability view with a configured location already selected.

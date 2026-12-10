@@ -6,8 +6,7 @@ const {
     groupSeatsByFloor,
     buildAverageChartModel,
     filterChartModel,
-    hourLabel,
-    seatDataFingerprint
+    hourLabel
 } = globalThis.SmartSeatLogic;
 
 const views = new Map(
@@ -18,8 +17,8 @@ const views = new Map(
 );
 
 const floorMaps = document.getElementById("floor-maps");
-const entries = document.getElementById("entries");
 const seatDetails = document.getElementById("seat-details");
+const seatDetailsPrompt = [...seatDetails.children];
 const occupiedInfo = document.getElementById("occupied-info");
 const chartPeriod = document.getElementById("chart-period");
 const chartHours = document.getElementById("chart-hours");
@@ -30,7 +29,10 @@ const chartHourError = document.getElementById("chart-hour-error");
 const chartAverageRange = document.getElementById("chart-average-range");
 const chartMessage = document.getElementById("chart-message");
 const chartContent = document.getElementById("chart-content");
-const chartValuesAccessible = document.getElementById("chart-values-accessible");
+const chartGraphics = document.getElementById("chart-graphics");
+const chartLegend = document.getElementById("chart-legend");
+const chartHourPicker = document.getElementById("chart-inspected-hour");
+const chartHourReadout = document.getElementById("chart-hour-readout");
 const locationMessage = document.getElementById("location-message");
 
 let seatsData = [];
@@ -42,10 +44,11 @@ let occupancyChart = null;
 let chartRequest = null;
 let chartRequestCount = 0;
 let chartModel = null;
+let displayedChartModel = null;
+let inspectedHour = null;
 let chartRefreshAt = 0;
 let chartHourPreset = "all";
 let customHourWindow = [0, 24];
-let listFingerprint = null;
 let rolloverTimer;
 
 const chartNumber = new Intl.NumberFormat("de-AT", {maximumFractionDigits: 2});
@@ -54,18 +57,15 @@ const chartDateFormat = new Intl.DateTimeFormat("de-AT", {
     timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric"
 });
 
-function seatAccessibleText(seat) {
-    const state = canonicalState(seat);
-    const duration = state === "OCCUPIED" ? `, belegt seit ${formatElapsed(seat.occupiedSince)}` : "";
-    return `${seat.name}, ${stateLabel(state)}${duration}`;
-}
+function renderSeatDetails() {
+    const seat = seatsData.find(item => String(item.id) === selectedSeatId);
+    if (!seat) {
+        if (selectedSeatId !== null) seatDetails.replaceChildren(...seatDetailsPrompt);
+        selectedSeatId = null;
+        return;
+    }
 
-function showSeatDetails(seatId) {
-    const seat = seatsData.find(item => Number(item.id) === Number(seatId));
-    if (!seat) return;
-    selectedSeatId = seat.id;
     const state = canonicalState(seat);
-    seatDetails.replaceChildren();
     const heading = document.createElement("h2");
     heading.textContent = seat.name;
     const location = document.createElement("p");
@@ -73,97 +73,90 @@ function showSeatDetails(seatId) {
     const status = document.createElement("p");
     status.className = `state-text state-${state.toLowerCase()}`;
     status.textContent = `Status: ${stateLabel(state)}`;
-    seatDetails.append(heading, location, status);
-    if (state === "OCCUPIED") {
+    seatDetails.replaceChildren(heading, location, status);
+    const start = seat.occupiedSince;
+    if (state === "OCCUPIED" && typeof start === "string" &&
+        /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(start) && Number.isFinite(Date.parse(start))) {
         const duration = document.createElement("p");
-        duration.dataset.role = "duration";
-        duration.textContent = `Aktuelle Belegungsdauer: ${formatElapsed(seat.occupiedSince)}`;
+        duration.dataset.occupiedSince = start;
+        duration.setAttribute("aria-live", "off");
+        updateSeatDuration(duration);
         seatDetails.append(duration);
     }
 }
 
-function createMarker(seat) {
-    const marker = document.createElement("button");
+function updateSeatDuration(duration) {
+    if (duration) duration.textContent = `Aktuelle Belegungsdauer: ${formatElapsed(duration.dataset.occupiedSince)}`;
+}
+
+function createSeatControl(seat, placed) {
+    const button = document.createElement("button");
     const state = canonicalState(seat);
-    marker.type = "button";
-    marker.className = `seat-marker state-${state.toLowerCase()}`;
-    marker.style.setProperty("--map-x", `${Number(seat.mapX) * 100}%`);
-    marker.style.setProperty("--map-y", `${Number(seat.mapY) * 100}%`);
-    marker.dataset.seatId = seat.id;
-    marker.setAttribute("aria-label", seatAccessibleText(seat));
-    marker.title = seatAccessibleText(seat);
-    marker.addEventListener("focus", () => showSeatDetails(seat.id));
-    marker.addEventListener("click", () => showSeatDetails(seat.id));
-    marker.addEventListener("pointerenter", () => showSeatDetails(seat.id));
-    return marker;
+    const label = `${seat.name}, ${stateLabel(state)}`;
+    button.type = "button";
+    button.className = `${placed ? "seat-marker" : "unplaced-seat"} state-${state.toLowerCase()}`;
+    button.dataset.seatId = seat.id;
+    button.setAttribute("aria-pressed", String(button.dataset.seatId === selectedSeatId));
+    if (placed) {
+        button.style.setProperty("--map-x", `${Number(seat.mapX) * 100}%`);
+        button.style.setProperty("--map-y", `${Number(seat.mapY) * 100}%`);
+        button.setAttribute("aria-label", label);
+        button.title = label;
+    } else {
+        button.textContent = label;
+    }
+    button.addEventListener("click", () => {
+        floorMaps.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        selectedSeatId = button.dataset.seatId;
+        button.setAttribute("aria-pressed", "true");
+        renderSeatDetails();
+    });
+    return button;
 }
 
 function renderFloorMaps() {
-    floorMaps.replaceChildren();
+    const focusedSeatId = floorMaps.contains(document.activeElement) ? document.activeElement.dataset.seatId : null;
+    const panels = document.createDocumentFragment();
     groupSeatsByFloor(seatsData, configuredFloors)
         .forEach(({floor, seats: floorSeats, placeable, unplaced}) => {
-        const freeCount = floorSeats.filter(seat => canonicalState(seat) === "FREE").length;
-        const panel = document.createElement("article");
-        panel.className = "floor-panel";
-        panel.dataset.floor = floor;
-        const header = document.createElement("header");
-        const title = document.createElement("h3");
-        title.textContent = displayFloor(floor);
-        const count = document.createElement("p");
-        count.className = "floor-count";
-        count.textContent = `${freeCount} ${freeCount === 1 ? "Koje" : "Kojen"} frei`;
-        header.append(title, count);
-        const map = document.createElement("div");
-        map.className = "floor-map";
-        map.setAttribute("aria-label", `Karte ${displayFloor(floor)}`);
-        placeable.forEach(seat => map.append(createMarker(seat)));
-        if (floorSeats.length === 0) {
-            const empty = document.createElement("p");
-            empty.className = "map-empty";
-            empty.textContent = "Keine Kojen auf diesem Stockwerk.";
-            map.append(empty);
-        }
-        panel.append(header, map);
-        if (unplaced.length > 0) {
-            const fallback = document.createElement("p");
-            fallback.className = "unplaced-seats";
-            fallback.textContent = `Ohne Kartenposition: ${unplaced.map(seat => seat.name).join(", ")}`;
-            panel.append(fallback);
-        }
-        floorMaps.append(panel);
+            const freeCount = floorSeats.filter(seat => canonicalState(seat) === "FREE").length;
+            const panel = document.createElement("article");
+            panel.className = "floor-panel";
+            panel.dataset.floor = floor;
+            const header = document.createElement("header");
+            const title = document.createElement("h3");
+            title.textContent = displayFloor(floor);
+            const count = document.createElement("p");
+            count.className = "floor-count";
+            count.textContent = `${freeCount} ${freeCount === 1 ? "Koje" : "Kojen"} frei`;
+            header.append(title, count);
+            const map = document.createElement("div");
+            map.className = "floor-map";
+            map.setAttribute("aria-label", `Karte ${displayFloor(floor)}`);
+            placeable.forEach(seat => map.append(createSeatControl(seat, true)));
+            if (floorSeats.length === 0) {
+                const empty = document.createElement("p");
+                empty.className = "map-empty";
+                empty.textContent = "Keine Kojen auf diesem Stockwerk.";
+                map.append(empty);
+            }
+            panel.append(header, map);
+            if (unplaced.length > 0) {
+                const fallback = document.createElement("div");
+                fallback.className = "unplaced-seats";
+                fallback.setAttribute("role", "group");
+                fallback.setAttribute("aria-label", "Kojen ohne Kartenposition");
+                unplaced.forEach(seat => fallback.append(createSeatControl(seat, false)));
+                panel.append(fallback);
+            }
+            panels.append(panel);
         });
+    floorMaps.replaceChildren(panels);
+    if (focusedSeatId) {
+        const control = floorMaps.querySelector(`[data-seat-id="${CSS.escape(focusedSeatId)}"]`);
+        control?.focus({preventScroll: true});
+    }
     focusRequestedFloor();
-}
-
-function renderList() {
-    const focusedSeatId = entries.contains(document.activeElement) ? document.activeElement.dataset.seatId : null;
-    entries.replaceChildren();
-    [...seatsData].sort((a, b) => Number(a.id) - Number(b.id)).forEach(seat => {
-        const state = canonicalState(seat);
-        const entry = document.createElement("button");
-        entry.type = "button";
-        entry.className = "seat-entry";
-        entry.dataset.seatId = seat.id;
-        entry.addEventListener("click", () => showSeatDetails(seat.id));
-        const text = document.createElement("span");
-        const name = document.createElement("strong");
-        name.textContent = seat.name;
-        const location = document.createElement("small");
-        location.textContent = `${displayFloor(seat.floor)} · ${seat.wing}`;
-        text.append(name, location);
-        if (state === "OCCUPIED" && Number.isFinite(Date.parse(seat.occupiedSince))) {
-            const duration = document.createElement("small");
-            duration.dataset.occupiedSince = seat.occupiedSince;
-            duration.textContent = `Belegt seit ${formatElapsed(seat.occupiedSince)}`;
-            text.append(duration);
-        }
-        const status = document.createElement("span");
-        status.className = `state-badge state-${state.toLowerCase()}`;
-        status.textContent = stateLabel(state);
-        entry.append(text, status);
-        entries.append(entry);
-        if (entry.dataset.seatId === focusedSeatId) entry.focus({preventScroll: true});
-    });
 }
 
 function focusRequestedFloor() {
@@ -196,13 +189,8 @@ function announceFreeCount() {
 function renderSnapshot(seats) {
     seatsData = Array.isArray(seats) ? seats : [seats];
     renderFloorMaps();
-    const nextListFingerprint = seatDataFingerprint(seatsData);
-    if (nextListFingerprint !== listFingerprint) {
-        listFingerprint = nextListFingerprint;
-        renderList();
-    }
     announceFreeCount();
-    if (selectedSeatId !== null) showSeatDetails(selectedSeatId);
+    renderSeatDetails();
 }
 
 function activateView(viewName) {
@@ -220,6 +208,7 @@ function activateView(viewName) {
     } else if (changed) {
         cancelChartRequest();
         window.clearTimeout(rolloverTimer);
+        updateSeatDuration(seatDetails.querySelector("[data-occupied-since]"));
     }
 }
 
@@ -234,24 +223,54 @@ function formatChartValue(value, minutes) {
     return `${chartNumber.format(value)} % (${chartNumber.format(minutes)} min pro Stunde)`;
 }
 
-function renderAccessibleChartValues(hours, seatSeries) {
-    chartValuesAccessible.replaceChildren();
+function renderInspectedHour() {
+    const index = displayedChartModel.hours.indexOf(inspectedHour);
+    const heading = document.createElement("h3");
+    heading.textContent = chartHourRange(inspectedHour);
     const list = document.createElement("ul");
-    hours.forEach((hour, index) => {
+    displayedChartModel.seatSeries.forEach(series => {
         const item = document.createElement("li");
-        const values = seatSeries.map(series =>
-            `${series.name}: ${formatChartValue(series.values[index], series.averageMinutes[index])}`);
-        item.textContent = `${chartHourRange(hour)}: ${values.join(", ")}`;
+        item.textContent = `${series.name}: ${formatChartValue(series.values[index], series.averageMinutes[index])}`;
         list.append(item);
     });
-    chartValuesAccessible.append(list);
+    chartHourReadout.replaceChildren(heading, list);
 }
+
+chartHourPicker.addEventListener("change", () => {
+    inspectedHour = chartHourPicker.value;
+    renderInspectedHour();
+});
 
 function showChartMessage(message) {
     chartMessage.textContent = message;
     chartMessage.hidden = false;
     chartContent.hidden = true;
-    chartValuesAccessible.replaceChildren();
+    displayedChartModel = null;
+    chartHourPicker.replaceChildren();
+    chartHourReadout.replaceChildren();
+}
+
+function renderChartLegend(datasets) {
+    chartLegend.replaceChildren(...datasets.map((dataset, index) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(occupancyChart.isDatasetVisible(index)));
+        const swatch = document.createElement("span");
+        swatch.className = "chart-legend-swatch";
+        swatch.style.backgroundColor = dataset.borderColor;
+        const label = document.createElement("span");
+        label.textContent = dataset.label;
+        button.append(swatch, label);
+        button.addEventListener("click", () => {
+            const visible = !occupancyChart.isDatasetVisible(index);
+            occupancyChart.setDatasetVisibility(index, visible);
+            button.setAttribute("aria-pressed", String(visible));
+            occupancyChart.update();
+        });
+        item.append(button);
+        return item;
+    }));
 }
 
 function renderChart() {
@@ -259,15 +278,23 @@ function renderChart() {
     const hoursToShow = chartHourPreset === "custom" ? customHourWindow : chartHourPreset === "school" ? [7, 22] : [0, 24];
     const model = filterChartModel(chartModel, ...hoursToShow);
     if (!model.hasData) {
-        showChartMessage("Für den gewählten Zeitraum sind keine Belegungsdaten vorhanden.");
+        inspectedHour = null;
+        chartAverageRange.hidden = true;
+        showChartMessage(`Für den gewählten Zeitraum (${chartAverageRange.textContent}) sind keine Belegungsdaten vorhanden.`);
         return;
     }
 
     const {hours, seatSeries} = model;
-    renderAccessibleChartValues(hours, seatSeries);
+    displayedChartModel = model;
+    chartHourPicker.replaceChildren(...hours.map(hour => new Option(chartHourRange(hour), hour)));
+    if (!hours.includes(inspectedHour)) inspectedHour = hours[0];
+    chartHourPicker.value = inspectedHour;
+    renderInspectedHour();
+    chartAverageRange.hidden = false;
     chartMessage.hidden = true;
     chartContent.hidden = false;
     if (typeof Chart === "undefined") return;
+    chartGraphics.hidden = false;
 
     const colors = ["#ff7675", "#74b9ff", "#55efc4", "#ffeaa7", "#a29bfe", "#fd79a8", "#81ecec"];
     const previousDatasets = new Map(occupancyChart?.data.datasets.map(dataset => [dataset.seatId, dataset]));
@@ -290,6 +317,7 @@ function renderChart() {
         occupancyChart.data.labels = hours;
         occupancyChart.data.datasets = datasets;
         occupancyChart.update("none");
+        renderChartLegend(datasets);
         return;
     }
 
@@ -304,8 +332,7 @@ function renderChart() {
             maintainAspectRatio: false,
             interaction: {mode: "index", intersect: false},
             plugins: {
-                title: {display: true, text: "Durchschnittliche Belegung je Stunde", color: "#ffffff"},
-                legend: {labels: {color: "#ffffff"}},
+                legend: {display: false},
                 tooltip: {mode: "index", intersect: false, callbacks: {
                     title: items => items.length ? chartHourRange(items[0].label) : "",
                     label: item => `${item.dataset.label}: ${formatChartValue(
@@ -315,7 +342,7 @@ function renderChart() {
             scales: {
                 x: {
                     title: {display: true, text: "Uhrzeit", color: "#ffffff"},
-                    ticks: {color: "#ffffff"},
+                    ticks: {color: "#ffffff", maxRotation: 0, autoSkipPadding: 8},
                     grid: {color: "rgba(255,255,255,0.12)"}
                 },
                 y: {
@@ -329,6 +356,7 @@ function renderChart() {
             }
         }
     });
+    renderChartLegend(datasets);
 }
 
 function cancelChartRequest() {
@@ -366,7 +394,6 @@ async function loadChart() {
         const start = chartDateFormat.format(new Date(`${data.firstDate}T00:00:00Z`));
         const end = chartDateFormat.format(new Date(`${data.lastDate}T00:00:00Z`));
         chartAverageRange.textContent = `${start} – ${end}`;
-        chartAverageRange.hidden = false;
         chartModel = buildAverageChartModel(data);
         renderChart();
         scheduleDayRollover(data.asOf, data.nextDay);
@@ -469,19 +496,9 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.setInterval(() => {
-    if (selectedSeatId !== null) showSeatDetails(selectedSeatId);
-    if (activeView === "list" && !document.hidden) {
-        entries.querySelectorAll("[data-occupied-since]").forEach(duration => {
-            duration.textContent = `Belegt seit ${formatElapsed(duration.dataset.occupiedSince)}`;
-        });
+    if (activeView === "map" && !document.hidden) {
+        updateSeatDuration(seatDetails.querySelector("[data-occupied-since]"));
     }
-    document.querySelectorAll(".seat-marker").forEach(marker => {
-        const seat = seatsData.find(item => Number(item.id) === Number(marker.dataset.seatId));
-        if (seat) {
-            marker.setAttribute("aria-label", seatAccessibleText(seat));
-            marker.title = seatAccessibleText(seat);
-        }
-    });
 }, 1000);
 
 const protocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -504,7 +521,7 @@ fetch("/api/seat/getFloors")
     .then(response => response.ok ? response.json() : [])
     .then(floors => {
         configuredFloors = Array.isArray(floors) ? floors : [];
-        if (seatsData.length > 0) renderFloorMaps();
+        renderFloorMaps();
     })
     .catch(error => console.error("Stockwerke konnten nicht geladen werden", error));
 

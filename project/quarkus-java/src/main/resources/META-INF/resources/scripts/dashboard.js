@@ -1,29 +1,9 @@
-window.onload = () => {
+function showDashboard() {
+    document.getElementById("login-screen").style.display = "none";
+    document.getElementById("app").style.display = "block";
+}
 
-    const loggedIn = sessionStorage.getItem("loggedIn");
-
-    if (loggedIn === "true") {
-
-        document.getElementById("login-screen").style.display = "none";
-        document.getElementById("app").style.display = "block";
-
-        const input = document.getElementById("date");
-
-        const now = new Date();
-
-        const value =
-            now.getFullYear() + "-" +
-            String(now.getMonth() + 1).padStart(2, "0") + "-" +
-            String(now.getDate()).padStart(2, "0") + "T" +
-            String(now.getHours()).padStart(2, "0") + ":" +
-            String(now.getMinutes()).padStart(2, "0");
-
-        input.value = value;
-    } else {
-        document.getElementById("login-screen").style.display = "flex";
-        document.getElementById("app").style.display = "none";
-    }
-};
+if (sessionStorage.getItem("loggedIn") === "true") showDashboard();
 
 async function getDuration() {
     try {
@@ -35,123 +15,129 @@ async function getDuration() {
     }
 }
 
-let seatsData = [];
 let duration;
-let changedInfoBox = document.getElementById('changed-info');
+const changedInfoBox = document.getElementById("changed-info");
+const seatList = document.getElementById("seat-list");
+const seatRows = new Map();
 
 getDuration().then(d => {
     duration = Number(d);
     document.getElementById('duration').value = duration;
 });
 
-function renderSeats() {
-    let html = '';
-
-    for (let seat of seatsData.slice().reverse()) {
-        html += `
-            <div class="seat" id="box${seat.id}" onclick="editName(${seat.id})">
-                <h3>${seat.name}</h3>
-                <p>Klicken zum Bearbeiten</p>
-            </div>
-        `;
+function renderSeats(seats) {
+    const ids = new Set(seats.map(seat => String(seat.id)));
+    for (const [id, {row}] of seatRows) {
+        if (ids.has(id)) continue;
+        row.remove();
+        seatRows.delete(id);
     }
 
-    document.getElementById("section1").innerHTML = html;
+    // Keep catalog order stable so existing rows stay mounted as seats arrive or leave.
+    let nextRow = seatList.firstElementChild;
+    for (const seat of [...seats].sort((a, b) => Number(a.id) - Number(b.id))) {
+        const id = String(seat.id);
+        if (!seatRows.has(id)) {
+            const row = document.createElement("div");
+            row.dataset.seatId = id;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "seat";
+            const nameLabel = document.createElement("strong");
+            const actionLabel = document.createElement("span");
+            actionLabel.textContent = "Umbenennen";
+            button.append(nameLabel, actionLabel);
+            const seatRow = {row, button, nameLabel};
+            button.addEventListener("click", () => editName(seat.id, seatRow));
+            row.append(button);
+            seatRows.set(id, seatRow);
+        }
+        const seatRow = seatRows.get(id);
+        const {row, nameLabel} = seatRow;
+        if (nameLabel.textContent !== seat.name) setSeatButtonName(seatRow, seat.name);
+        if (row !== nextRow) seatList.insertBefore(row, nextRow);
+        nextRow = row.nextElementSibling;
+    }
 }
 
-function renderSeatOptions() {
-    const select = document.getElementById("seat");
-    const selected = select.value;
-    select.replaceChildren();
-    [...seatsData].sort((a, b) => Number(a.id) - Number(b.id)).forEach(seat => {
-        const option = document.createElement("option");
-        option.value = seat.id;
-        option.textContent = seat.name;
-        select.append(option);
+function setSeatButtonName({button, nameLabel}, name) {
+    nameLabel.textContent = name;
+    button.setAttribute("aria-label", `${name} umbenennen`);
+}
+
+function editName(id, seatRow) {
+    const {row, button, nameLabel} = seatRow;
+    const editor = document.createElement("form");
+    editor.className = "seat-editor";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.required = true;
+    input.value = nameLabel.textContent;
+    input.setAttribute("aria-label", "Name des Sitzplatzes");
+    const actions = document.createElement("div");
+    actions.className = "edit-buttons";
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.textContent = "Speichern";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Abbrechen";
+    actions.append(save, cancel);
+    editor.append(input, actions);
+
+    function closeEditor() {
+        const hadFocus = editor.contains(document.activeElement);
+        editor.remove();
+        button.inert = false;
+        if (hadFocus) button.focus();
+    }
+
+    cancel.addEventListener("click", closeEditor);
+    editor.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closeEditor();
     });
-    if ([...select.options].some(option => option.value === selected)) select.value = selected;
-}
 
-
-function editName(id) {
-    const seat = seatsData.find(s => s.id === id);
-
-    document.getElementById(`box${id}`).innerHTML = `
- <input
-    type="text"
-    id="name${id}"
-    value="${seat.name}"
-    onkeydown="handleRename(event, ${id})"
-    onclick="event.stopPropagation()"
-    autofocus
->
-
-        <div class="edit-buttons">
-       <button onclick="event.stopPropagation(); renameSeat(${id})">
-    Speichern
-</button>
-
-<button onclick="event.stopPropagation(); stopEdit(${id})">
-    Abbrechen
-</button>
-        </div>
-    `;
-}
-
-function stopEdit(id) {
-    const seat = seatsData.find(s => s.id === id);
-
-    document.getElementById(`box${id}`).innerHTML = `
-        <h3>${seat.name}</h3>
-        <p>Klicken zum Bearbeiten</p>
-    `;
-}
-
-function handleRename(event, id) {
-    if (event.key === "Enter") {
-        renameSeat(id);
-    }
-
-    if (event.key === "Escape") {
-        stopEdit(id);
-    }
-}
-
-async function renameSeat(id) {
-    const name = document.getElementById(`name${id}`)?.value.trim();
-
-    if (!name) return alert("Name darf nicht leer sein");
-
-    try {
-        const res = await fetch("/api/dashboard/rename", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({id, name})
-        });
-
-        if (!res.ok) {
-            changedInfoBox.innerHTML = `<h2> Fehler beim Umbenennen! </h2>`;
-            changedInfoBox.style.display = 'flex';
-            setTimeout(() => {
-                changedInfoBox.style.display = 'none';
-            }, 2000);
+    let saving = false;
+    editor.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (saving) return;
+        const name = input.value.trim();
+        if (!name) {
+            showMessage("Name darf nicht leer sein");
             return;
         }
 
-        changedInfoBox.innerHTML = `<h2>Name erfolgreich gespeichert!</h2>`;
-        changedInfoBox.style.display = 'flex';
-        setTimeout(() => {
-            changedInfoBox.style.display = 'none';
-        }, 2000);
+        const previousName = nameLabel.textContent;
+        saving = true;
+        try {
+            const res = await fetch("/api/dashboard/rename", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({id, name})
+            });
+            if (!res.ok) {
+                showMessage("Fehler beim Umbenennen!");
+                return;
+            }
 
-        seatsData = await res.json();
-        renderSeats();
-        renderSeatOptions();
+            const seats = await res.json();
+            const renamedSeat = seats.find(seat => String(seat.id) === String(id));
+            if (renamedSeat && nameLabel.textContent === previousName) setSeatButtonName(seatRow, renamedSeat.name);
+            if (editor.isConnected) closeEditor();
+            showMessage("Name erfolgreich gespeichert!");
+        } catch (err) {
+            console.error(err);
+            showMessage("Netzwerkfehler");
+        } finally {
+            saving = false;
+        }
+    });
 
-    } catch (err) {
-        console.error(err);
-        alert("Netzwerkfehler");
-    }
+    button.inert = true;
+    row.append(editor);
+    input.focus();
 }
 
 function activateButton() {
@@ -211,38 +197,21 @@ let sensorHealthData = [];
 let seatSocket;
 let seatReconnectTimer;
 let seatAnalyticsFingerprint = null;
+let leaderboardRequest = 0;
 
 function refreshLeaderboard() {
+    const request = ++leaderboardRequest;
     getAverageWaitingTimesBySeat().then(data => {
+        if (request !== leaderboardRequest) return;
         data.sort((a, b) => a.average - b.average);
-
-        const leaderboard = document.getElementById("section3");
-
-        leaderboard.innerHTML = `
-        <h2 class="panel-title">Leaderboard</h2>
-        <ol class="leaderboard-list" tabindex="0" aria-label="Leaderboard-Einträge">
-            ${data.map(item => {
+        const leaderboard = document.getElementById("leaderboard-list");
+        leaderboard.replaceChildren(...data.map(item => {
             const seconds = Math.round(item.average);
-
-            let formattedTime;
-
-            if (seconds >= 60) {
-                const minutes = Math.floor(seconds / 60);
-                const remainingSeconds = seconds % 60;
-
-                formattedTime = `${minutes} Min ${remainingSeconds} Sek`;
-            } else {
-                formattedTime = `${seconds} Sekunden`;
-            }
-
-            return `
-                    <li>
-                        ${item.name} – ${formattedTime}
-                    </li>
-                `;
-        }).join("")}
-        </ol>
-    `;
+            const time = seconds >= 60 ? `${Math.floor(seconds / 60)} Min ${seconds % 60} Sek` : `${seconds} Sekunden`;
+            const entry = document.createElement("li");
+            entry.textContent = `${item.name} – ${time}`;
+            return entry;
+        }));
     });
 }
 
@@ -251,10 +220,8 @@ function applySeatSnapshot(snapshot) {
     const nextFingerprint = SmartSeatLogic.seatDataFingerprint(seats);
     const seatDataChanged = nextFingerprint !== seatAnalyticsFingerprint;
     seatAnalyticsFingerprint = nextFingerprint;
-    seatsData = seats;
     sensorHealthData = seats;
-    renderSeats();
-    renderSeatOptions();
+    renderSeats(seats);
     renderSensorHealth();
     if (seatDataChanged) refreshLeaderboard();
 }
@@ -294,7 +261,12 @@ function connectSeats() {
 
 setHealthConnection(false);
 connectSeats();
-setInterval(() => renderSensorHealth(), 1000);
+setInterval(() => {
+    const now = Date.now();
+    document.querySelectorAll("#sensor-health-list .sensor-health-age").forEach((age, index) => {
+        age.textContent = SmartSeatLogic.formatLastSeenAge(sensorHealthData[index].sensorLastSeenAt, now);
+    });
+}, 1000);
 
 async function login() {
     const username = document.getElementById("username").value.trim();
@@ -318,44 +290,7 @@ async function login() {
     }
 
     sessionStorage.setItem("loggedIn", "true");
-    document.getElementById("login-screen").style.display = "none";
-    document.getElementById("app").style.display = "block";
-}
-
-
-async function createHistories() {
-
-    const seat_id = Number(document.getElementById("seat").value);
-    const dateTime = document.getElementById("date").value;
-    const minMinutes = Number(document.getElementById("minMinutes").value);
-    const maxMinutes = Number(document.getElementById("maxMinutes").value);
-
-    if (minMinutes >= maxMinutes) {
-        showMessage("Min. Minuten müssen kleiner als Max. Minuten sein");
-        return;
-    }
-
-    const minSeconds = minMinutes * 60;
-    const maxSeconds = maxMinutes * 60;
-
-    const response = await fetch("/api/dashboard/history/add", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-            seat_id,
-            dateTime,
-            minSeconds,
-            maxSeconds
-        })
-    });
-
-    if (response.ok) {
-        showMessage("Historien erfolgreich erstellt");
-    } else {
-        showMessage("Fehler beim Erstellen");
-    }
+    showDashboard();
 }
 
 function showMessage(message) {

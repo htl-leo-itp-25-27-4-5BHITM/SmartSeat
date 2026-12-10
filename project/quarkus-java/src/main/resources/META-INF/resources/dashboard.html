@@ -69,77 +69,55 @@
 
     <main id="dashboard">
 
-        <section id="section1">
-        </section>
+        <div class="dashboard-column">
+            <section id="section1" aria-labelledby="seat-management-title">
+                <h2 class="panel-title" id="seat-management-title">Sitzplätze</h2>
+                <div id="seat-list" class="seat-list panel-list"></div>
+            </section>
 
-        <section id="section2">
-            <h2 class="panel-title">Inaktivitätsdauer</h2>
+            <section id="section2">
+                <h2 class="panel-title">Inaktivitätsdauer</h2>
 
-            <label for="duration">Dauer in Sekunden</label>
-            <input
-                    type="number"
-                    min="11"
-                    step="1"
-                    id="duration"
-                    aria-describedby="duration-hint"
-                    onchange="activateButton()"
-            >
-            <p id="duration-hint">Ganze Sekunden, größer als 10.</p>
-
-            <button
-                    disabled
-                    id="duration-button"
-                    onclick="updateDuration()"
-            >
-                Speichern
-            </button>
-        </section>
-
-        <section id="section3">
-            <h2 class="panel-title">Leaderboard</h2>
-        </section>
-
-        <section id="sensor-health" aria-labelledby="sensor-health-title">
-            <div class="sensor-health-heading">
-                <h2 class="panel-title" id="sensor-health-title">Sensorstatus</h2>
-                <span id="sensor-health-connection" role="status">Verbindung wird hergestellt …</span>
-            </div>
-            <p id="sensor-health-summary" aria-live="polite">Noch keine Sensordaten.</p>
-            <div id="sensor-health-list" class="sensor-health-list"></div>
-        </section>
-
-
-        <section id="section4">
-            <h2>Daten Generator</h2>
-            <label for="seat">Sitzplatz</label>
-            <select id="seat"></select>
-
-            <label for="date">Endzeit</label>
-            <input type="datetime-local" id="date">
-
-            <div class="time-inputs">
-                <label for="minMinutes">Minimum in Minuten
+                <label for="duration">Dauer in Sekunden</label>
                 <input
                         type="number"
-                        placeholder="Minimale Sitzzeit"
-                        id="minMinutes"
-                        min="1" value="1">
-                </label>
+                        min="11"
+                        step="1"
+                        id="duration"
+                        aria-describedby="duration-hint"
+                        oninput="activateButton()"
+                >
+                <p id="duration-hint">Ganze Sekunden, größer als 10.</p>
 
-                <label for="maxMinutes">Maximum in Minuten
-                <input
-                        type="number"
-                        placeholder="Maximale Sitzzeit"
-                        id="maxMinutes"
-                        min="1" value="25">
-                </label>
-            </div>
+                <button
+                        disabled
+                        id="duration-button"
+                        onclick="updateDuration()"
+                >
+                    Speichern
+                </button>
+            </section>
+        </div>
 
-            <button type="button" onclick="createHistories()">
-                Erstellen
-            </button>
+        <div class="dashboard-column">
+            <section id="sensor-health" aria-labelledby="sensor-health-title">
+                <div class="sensor-health-heading">
+                    <h2 class="panel-title" id="sensor-health-title">Sensorstatus</h2>
+                    <span id="sensor-health-connection" role="status">Verbindung wird hergestellt …</span>
+                </div>
+                <p id="sensor-health-summary" aria-live="polite">Noch keine Sensordaten.</p>
+                <div id="sensor-health-list" class="sensor-health-list panel-list"></div>
+            </section>
 
-        </section>
+            <section id="section3" aria-labelledby="leaderboard-title">
+                <h2 class="panel-title" id="leaderboard-title">Leaderboard</h2>
+                <div class="leaderboard-body">
+                    <ol id="leaderboard-list" class="leaderboard-list panel-list"
+                        aria-label="Leaderboard-Einträge"></ol>
+                    <p class="leaderboard-empty">Noch keine Einträge.</p>
+                </div>
+            </section>
+        </div>
     </main>
 
     <div id="changed-info" role="status" aria-live="polite"></div>

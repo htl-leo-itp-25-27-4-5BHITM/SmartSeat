@@ -10,34 +10,65 @@
 <div id="app">
     <header id="nav"><div id="nav-left"><h1>Dashboard</h1></div></header>
     <main id="dashboard">
-        <section id="section1">
-            <div class="seat"><h3>Testplatz 1</h3><p>Klicken zum Bearbeiten</p></div>
-            <div class="seat"><h3>Testplatz 2</h3><p>Klicken zum Bearbeiten</p></div>
-        </section>
-        <section id="section2">
-            <h2 class="panel-title">Inaktivitätsdauer</h2>
-            <label for="duration">Dauer in Sekunden</label>
-            <input id="duration" type="number" value="35">
-            <button>Speichern</button>
-        </section>
-        <section id="section3">
-            <h2 class="panel-title">Leaderboard</h2>
-            <ol class="leaderboard-list" tabindex="0" aria-label="Leaderboard-Einträge"></ol>
-        </section>
-        <section id="section4">
-            <h2>Daten Generator</h2>
-            <label for="seat">Sitzplatz</label>
-            <select id="seat"><option>Testplatz 1</option></select>
-            <button>Erstellen</button>
-        </section>
+        <div class="dashboard-column">
+            <section id="section1" aria-labelledby="seat-management-title">
+                <h2 class="panel-title" id="seat-management-title">Sitzplätze</h2>
+                <div id="seat-list" class="seat-list panel-list"></div>
+            </section>
+            <section id="section2">
+                <h2 class="panel-title">Inaktivitätsdauer</h2>
+                <label for="duration">Dauer in Sekunden</label>
+                <input id="duration" type="number" value="35" min="11" step="1" aria-describedby="duration-hint">
+                <p id="duration-hint">Ganze Sekunden, größer als 10.</p>
+                <button id="duration-button" type="button">Speichern</button>
+            </section>
+        </div>
+        <div class="dashboard-column">
+            <section id="sensor-health" aria-labelledby="sensor-health-title">
+                <div class="sensor-health-heading">
+                    <h2 class="panel-title" id="sensor-health-title">Sensorstatus</h2>
+                    <span id="sensor-health-connection" role="status" data-connected="true">Dashboard-Verbindung aktiv</span>
+                </div>
+                <p id="sensor-health-summary">30 online, 0 verzögert, 0 nicht erreichbar, 0 unbekannt (30 gesamt)</p>
+                <div id="sensor-health-list" class="sensor-health-list panel-list"></div>
+            </section>
+            <section id="section3" aria-labelledby="leaderboard-title">
+                <h2 class="panel-title" id="leaderboard-title">Leaderboard</h2>
+                <div class="leaderboard-body">
+                    <ol id="leaderboard-list" class="leaderboard-list panel-list"
+                        aria-label="Leaderboard-Einträge"></ol>
+                    <p class="leaderboard-empty">Noch keine Einträge.</p>
+                </div>
+            </section>
+        </div>
     </main>
 </div>
+<script src="/scripts/frontend-logic.js"></script>
 <script>
-    const list = document.querySelector(".leaderboard-list");
+    const seats = document.getElementById("seat-list");
+    const leaderboard = document.getElementById("leaderboard-list");
+    const sensors = document.getElementById("sensor-health-list");
     for (let index = 1; index <= 30; index += 1) {
+        const name = `Testplatz ${index}`;
+        const row = document.createElement("div");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "seat";
+        const nameLabel = document.createElement("strong");
+        nameLabel.textContent = name;
+        const actionLabel = document.createElement("span");
+        actionLabel.textContent = "Umbenennen";
+        button.append(nameLabel, actionLabel);
+        row.append(button);
+        seats.append(row);
+
         const item = document.createElement("li");
-        item.textContent = `Testplatz ${index} – ${index} Minuten`;
-        list.append(item);
+        item.textContent = `${name} – ${index} Minuten`;
+        leaderboard.append(item);
+
+        sensors.append(SmartSeatLogic.createSensorHealthRow(document, {
+            id: index, name, sensorHealthState: "ONLINE", sensorLastSeenAt: new Date().toISOString()
+        }));
     }
 </script>
 </body>
