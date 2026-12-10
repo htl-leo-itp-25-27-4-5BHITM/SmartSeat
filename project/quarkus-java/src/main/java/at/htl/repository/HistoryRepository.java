@@ -2,6 +2,7 @@ package at.htl.repository;
 
 import at.htl.model.History;
 import at.htl.model.Seat;
+import at.htl.repository.dto.AverageOccupancyDTO;
 import at.htl.repository.dto.HistoryDTO;
 import at.htl.repository.dto.LiveOccupancyDTO;
 import at.htl.repository.dto.SeatOccupancyDTO;
@@ -13,6 +14,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.Tuple;
 
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,6 +22,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -132,6 +135,73 @@ public class HistoryRepository {
 
         return new LiveOccupancyDTO(
                 date, zone.getId(), asOf, nextDay, hourRanges(date, zone, nextDay), List.copyOf(seats.values()));
+    }
+
+    public AverageOccupancyDTO getAverageOccupancy(int days, boolean weekdaysOnly) {
+        Instant asOf = clock.instant();
+        ZoneId zone = clock.getZone();
+        LocalDate today = asOf.atZone(zone).toLocalDate();
+        LocalDate firstDate = today.minusDays(days);
+        List<Seat> seats = em.createQuery("select s from Seat s order by s.id", Seat.class).getResultList();
+        List<History> histories = em.createQuery("""
+                select h from History h
+                join fetch h.seat
+                where h.endedAt > :start and h.timePassed > 0
+                  and timestampadd(second, -h.timePassed, h.endedAt) < :end
+                """, History.class)
+                .setParameter("start", firstDate.atStartOfDay())
+                .setParameter("end", today.atStartOfDay())
+                .getResultList();
+
+        return new AverageOccupancyDTO(firstDate, today.minusDays(1), zone.getId(), asOf,
+                today.plusDays(1).atStartOfDay(zone).toInstant(),
+                calculateAverageOccupancy(seats, histories, firstDate, today, zone, weekdaysOnly));
+    }
+
+    static List<AverageOccupancyDTO.Seat> calculateAverageOccupancy(List<Seat> seats, List<History> histories,
+            LocalDate firstDate, LocalDate endDate, ZoneId zone, boolean weekdaysOnly) {
+        Map<LocalDate, Map<Long, long[]>> dailySeconds = new LinkedHashMap<>();
+        firstDate.datesUntil(endDate)
+                .filter(date -> !weekdaysOnly || date.getDayOfWeek().compareTo(DayOfWeek.FRIDAY) <= 0)
+                .forEach(date -> dailySeconds.put(date, new HashMap<>()));
+
+        for (History history : histories) {
+            long seconds = history.getTimePassed();
+            if (seconds <= 0) continue;
+            LocalDateTime end = history.getEndedAt();
+            LocalDateTime start = end.minusSeconds(seconds);
+            LocalDate firstDay = start.isBefore(firstDate.atStartOfDay()) ? firstDate : start.toLocalDate();
+            LocalDateTime lastTime = end.isBefore(endDate.atStartOfDay()) ? end : endDate.atStartOfDay();
+            for (LocalDate day = firstDay; day.atStartOfDay().isBefore(lastTime); day = day.plusDays(1)) {
+                var dayBuckets = dailySeconds.get(day);
+                if (dayBuckets != null) {
+                    long[] buckets = dayBuckets.computeIfAbsent(history.getSeat().getId(), id -> new long[24]);
+                    addCompletedInterval(buckets, end, seconds, day.atStartOfDay(), day.plusDays(1).atStartOfDay());
+                }
+            }
+        }
+
+        int[] sampleCounts = new int[24];
+        Map<Long, long[]> totals = new HashMap<>();
+        seats.forEach(seat -> totals.put(seat.getId(), new long[24]));
+        dailySeconds.forEach((day, dayBuckets) -> hourRanges(day, zone, day.plusDays(1).atStartOfDay(zone).toInstant())
+                .stream().mapToInt(LiveOccupancyDTO.HourRange::hour).distinct().forEach(hour -> {
+                    sampleCounts[hour]++;
+                    totals.forEach((id, seatTotals) -> {
+                        long[] buckets = dayBuckets.get(id);
+                        if (buckets != null) seatTotals[hour] += buckets[hour];
+                    });
+                }));
+
+        return seats.stream().map(seat -> {
+            Double[] averages = new Double[24];
+            for (int hour = 0; hour < averages.length; hour++) {
+                if (sampleCounts[hour] > 0) {
+                    averages[hour] = (double) totals.get(seat.getId())[hour] / sampleCounts[hour];
+                }
+            }
+            return new AverageOccupancyDTO.Seat(seat.getId(), seat.getName(), averages);
+        }).toList();
     }
 
     private static List<LiveOccupancyDTO.HourRange> hourRanges(LocalDate date, ZoneId zone, Instant nextDay) {

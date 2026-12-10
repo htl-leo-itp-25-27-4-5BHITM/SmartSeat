@@ -36,18 +36,6 @@
         return `${seconds} s`;
     }
 
-    function shiftIsoDate(isoDate, days) {
-        const match = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (!match || !Number.isInteger(days)) return isoDate;
-        const [, year, month, day] = match.map(Number);
-        const date = new Date(year, month - 1, day, 12);
-        if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
-            return isoDate;
-        }
-        date.setDate(date.getDate() + days);
-        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    }
-
     function groupSeatsByFloor(seats, configuredFloors = []) {
         const grouped = new Map();
         configuredFloors.forEach(floor => grouped.set(floor, []));
@@ -69,77 +57,40 @@
         });
     }
 
-    function buildChartModel(data) {
-        const hours = [...new Set(data.map(item => item.hour))].sort();
-        const catalog = new Map();
-        data.forEach(item => catalog.set(Number(item.seatId), item.seatName));
+    function hourLabel(hour) {
+        return `${String(hour).padStart(2, "0")}:00`;
+    }
+
+    function buildAverageChartModel(data) {
+        const seatSeries = data.seats.map(seat => ({
+            id: seat.id,
+            name: seat.name,
+            values: seat.averageSeconds.map(seconds => seconds === null ? null : seconds / 36),
+            averageMinutes: seat.averageSeconds.map(seconds => seconds === null ? null : seconds / 60)
+        }));
         return {
-            hours,
-            seatSeries: [...catalog.entries()]
-                .sort(([left], [right]) => left - right)
-                .map(([id, name]) => ({
-                    id,
-                    name,
-                    values: hours.map(hour => {
-                        const value = data.find(item => Number(item.seatId) === id && item.hour === hour);
-                        return Number(value?.occupancy || 0) * 100;
-                    })
-                }))
+            hours: Array.from({length: 24}, (_, hour) => hourLabel(hour)),
+            seatSeries,
+            hasData: seatSeries.some(series => series.values.some(value => value > 0))
         };
     }
 
-    function prepareLiveOccupancy(snapshot, receivedAt) {
-        return {
-            ...snapshot,
-            asOf: Date.parse(snapshot.asOf),
-            nextDay: Date.parse(snapshot.nextDay),
-            receivedAt,
-            hourRanges: snapshot.hourRanges.map(range => ({
-                hour: range.hour,
-                start: Date.parse(range.start),
-                end: Date.parse(range.end)
-            })),
-            seats: snapshot.seats.map(seat => ({
-                ...seat,
-                occupiedSince: Date.parse(seat.occupiedSince)
-            }))
-        };
-    }
-
-    function estimateServerTime(snapshot, monotonicNow) {
-        return snapshot.asOf + Math.max(0, monotonicNow - snapshot.receivedAt);
-    }
-
-    function buildLiveChartModel(snapshot, monotonicNow) {
-        const now = estimateServerTime(snapshot, monotonicNow);
-        const hours = Array.from({length: 24}, (_, index) => `${String(index).padStart(2, "0")}:00`);
-        let hasData = false;
-        const seatSeries = snapshot.seats.map(seat => {
-            const seconds = [...seat.completedSeconds];
-            if (seat.occupiedSince <= now && seat.occupiedSince < snapshot.nextDay) {
-                hasData = true;
-                snapshot.hourRanges.forEach(range => {
-                    const overlap = Math.min(now, range.end) - Math.max(seat.occupiedSince, range.start);
-                    seconds[range.hour] += Math.max(0, overlap) / 1000;
-                });
-            }
-            if (seconds.some(value => value > 0)) hasData = true;
-            return {
-                id: seat.id,
-                name: seat.name,
-                values: seconds.map(value => Math.round(Math.min(3600, value) * 10000 / 3600) / 100)
-            };
+    function filterChartModel(model, start, end) {
+        if (start === 0 && end === 24) return model;
+        const indices = model.hours.flatMap((label, index) => {
+            const hour = Number(label.slice(0, 2));
+            return hour >= start && hour < end ? [index] : [];
         });
-        return {hours, seatSeries, hasData};
-    }
-
-    function chartSeatFingerprint(seats) {
-        return JSON.stringify(seats
-            .map(seat => {
-                const state = canonicalState(seat);
-                return [seat.id, seat.name, state, state === "OCCUPIED" ? seat.occupiedSince : null];
-            })
-            .sort(([left], [right]) => Number(left) - Number(right)));
+        const seatSeries = model.seatSeries.map(series => ({
+            ...series,
+            values: indices.map(index => series.values[index]),
+            averageMinutes: indices.map(index => series.averageMinutes[index])
+        }));
+        return {
+            hours: indices.map(index => model.hours[index]),
+            seatSeries,
+            hasData: seatSeries.some(series => series.values.some(value => value > 0))
+        };
     }
 
     function seatDataFingerprint(seats) {
@@ -209,13 +160,10 @@
         floorSort,
         validCoordinate,
         formatElapsed,
-        shiftIsoDate,
         groupSeatsByFloor,
-        buildChartModel,
-        prepareLiveOccupancy,
-        estimateServerTime,
-        buildLiveChartModel,
-        chartSeatFingerprint,
+        buildAverageChartModel,
+        filterChartModel,
+        hourLabel,
         seatDataFingerprint,
         normalizeHealthState,
         formatLastSeenAge,

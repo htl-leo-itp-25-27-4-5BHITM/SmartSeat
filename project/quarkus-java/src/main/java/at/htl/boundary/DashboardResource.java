@@ -128,6 +128,18 @@ public class DashboardResource {
     }
 
     @GET
+    @Path("/history/occupancy/average")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getAverageOccupancy(@QueryParam("days") String days, @QueryParam("daySet") String daySet) {
+        if (!("14".equals(days) || "30".equals(days)) || !("all".equals(daySet) || "weekdays".equals(daySet))) {
+            return Response.status(Response.Status.BAD_REQUEST).build();
+        }
+        return Response.ok(historyRepository.getAverageOccupancy(Integer.parseInt(days), "weekdays".equals(daySet)))
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .build();
+    }
+
+    @GET
     @Path("/history/occupancy/{date}")
     public Response getOccupancy(
             @PathParam("date") String date) {
