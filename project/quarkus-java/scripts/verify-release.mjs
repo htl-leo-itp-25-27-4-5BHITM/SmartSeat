@@ -205,8 +205,9 @@ try {
     ws = subscribe(base);
     const first = await waitFor('initial seat snapshot', () => ws.frames[0]);
     assert.equal(first.find(seat => seat.id === 1).state, 'UNKNOWN');
+    assert.equal(first.find(seat => seat.id === 2).state, 'UNKNOWN');
     assert.equal(first.find(seat => seat.id === 3).state, 'FREE');
-    assert.equal(await json(base, '/api/seat/getUnoccupiedCount'), 2);
+    assert.equal(await json(base, '/api/seat/getUnoccupiedCount'), 1);
     assert.equal(sql('legacy', snapshot), original);
     assert.equal(sql('legacy', 'SELECT seat_id, endedat, timepassed FROM history WHERE id = 2;'), '3|2026-01-04 00:00:42|52');
     ws.socket.close();
@@ -226,6 +227,13 @@ try {
         .find(seat => seat.id === 1 && Date.parse(seat.sensorLastSeenAt) >= heartbeatAfter));
     assert.equal(observed.state, 'UNKNOWN');
     assert.equal(sql('legacy', 'SELECT count(*) FROM history WHERE seat_id = 1;'), '1');
+
+    const firstReportFrame = ws.frames.length;
+    simulate(2, false);
+    await waitFor('first heartbeat confirms the unreported seat', () => ws.frames.slice(firstReportFrame).flat()
+        .some(seat => seat.id === 2 && seat.state === 'FREE'));
+    assert.equal(await json(base, '/api/seat/getUnoccupiedCount'), 2);
+    assert.equal(sql('legacy', 'SELECT count(*) FROM history WHERE seat_id = 2;'), '0');
 
     sql('legacy', 'UPDATE duration SET seconds = 4 WHERE id = 1;');
     const startFrame = ws.frames.length;

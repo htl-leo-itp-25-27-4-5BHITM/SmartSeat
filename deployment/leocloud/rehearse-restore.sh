@@ -53,7 +53,7 @@ CREATE ROLE smartseat_migration LOGIN PASSWORD :'migration_password';
 SQL
 started=$(date +%s)
 gpg --batch --pinentry-mode loopback --passphrase-file "$key" --decrypt "$archive" |
-    docker exec -i "$db" pg_restore -U postgres --no-owner --role=legacy_owner --exit-on-error -d smartseat_restore
+    docker exec -i "$db" pg_restore -U postgres --no-owner --no-acl --role=legacy_owner --exit-on-error -d smartseat_restore
 echo "Restored backup in $(( $(date +%s) - started )) seconds."
 
 fingerprint() {
@@ -78,7 +78,12 @@ schema() {
     docker run --rm --network "$network" -e SMARTSEAT_DB_URL -e SMARTSEAT_MIGRATION_USER \
         -e SMARTSEAT_MIGRATION_PASSWORD "$migrator" "$1" >/dev/null
 }
-schema baseline-legacy
+if [[ -z $(sql -c "SELECT to_regclass('smartseat_migrations.flyway_schema_history')") ]]; then
+    schema baseline-legacy
+else
+    test -z "$legacy_fallback" || { echo 'A legacy fallback requires a pre-baseline backup.' >&2; exit 2; }
+    sql -c 'ALTER TABLE smartseat_migrations.flyway_schema_history OWNER TO smartseat_migration' >/dev/null
+fi
 
 export SMARTSEAT_DB_USER=smartseat_runtime SMARTSEAT_MQTT_HOST="$broker"
 export SMARTSEAT_MQTT_USER=restore-fixture

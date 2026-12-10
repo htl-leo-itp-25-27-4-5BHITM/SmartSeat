@@ -9,6 +9,15 @@ function release(id, schema = 3) {
     return {image: 'ghcr.io/example/smartseat@sha256:' + id.repeat(64), commit: id.repeat(40), schema, rehearsed: true};
 }
 
+function cutoverPlan(candidate, preFallback, postFallback) {
+    return {
+        candidate, preFallback, postFallback,
+        migrator: release('e').image, backupSha256: 'f'.repeat(64), restoreVerified: true,
+        recoveryOperator: 'fixture operator', approvedStart: new Date(0).toISOString(),
+        approvedEnd: new Date(10000).toISOString(), windowSeconds: 5
+    };
+}
+
 function fixture(t) {
     const root = mkdtempSync(join(tmpdir(), 'smartseat-release-state-'));
     t.after(() => rmSync(root, {recursive: true, force: true}));
@@ -128,12 +137,7 @@ test('requires both checkpoint fallbacks before reserving first cutover', async 
     const postFallback = release('d');
     f.store.write({deployed: preFallback, supervisedAccepted: false});
     const controller = f.controller();
-    const plan = {
-        candidate: f.early, preFallback, postFallback,
-        migrator: release('e').image, backupSha256: 'f'.repeat(64), restoreVerified: true,
-        recoveryOperator: 'fixture operator', approvedStart: new Date(0).toISOString(),
-        approvedEnd: new Date(10000).toISOString(), windowSeconds: 5
-    };
+    const plan = cutoverPlan(f.early, preFallback, postFallback);
     assert.equal((await controller.reserveCutover({...plan, postFallback: null})).outcome, 'cutover prerequisites missing');
     assert.equal((await controller.reserveCutover(plan)).outcome, 'cutover reserved');
     assert.equal((await f.controller().reserveCutover(plan)).outcome, 'cutover already reserved');
@@ -144,4 +148,43 @@ test('requires both checkpoint fallbacks before reserving first cutover', async 
     assert.equal((await f.controller().finishCutover(postFallback.image, 3)).outcome, 'recovered');
     assert.equal((await controller.reserveCutover(plan)).outcome, 'schema checkpoint already advanced');
     assert.deepEqual(f.calls, [postFallback.image]);
+});
+
+test('holds all promotions during a later schema upgrade and records the verified checkpoint', async t => {
+    const f = fixture(t);
+    const candidate = release('b', 4);
+    const postFallback = {...f.current, schema: 4};
+    const plan = cutoverPlan(candidate, f.current, postFallback);
+    f.setCatalog([candidate]);
+    const controller = f.controller();
+    assert.equal((await controller.promote(candidate.image, true)).outcome, 'compatible recovery checkpoint required');
+    assert.equal((await controller.reserveCutover({...plan, preFallback: release('d')})).outcome,
+        'pre-migration fallback does not match the deployed checkpoint');
+    assert.equal((await controller.reserveCutover(plan)).outcome, 'cutover reserved');
+    const resumed = f.controller();
+    assert.equal((await resumed.reserveCutover(plan)).outcome, 'cutover already reserved');
+    assert.equal((await resumed.promote(candidate.image, true)).outcome, 'deployment pending');
+    assert.equal((await resumed.finishCutover(candidate.image, 3)).outcome,
+        'schema checkpoint or image does not match the reservation');
+    assert.equal((await resumed.finishCutover(candidate.image, 4)).outcome, 'verified');
+    assert.deepEqual(f.calls, [candidate.image]);
+    assert.deepEqual(f.store.read().deployed, candidate);
+});
+
+test('preserves the operator release path when the already verified app recovers on either checkpoint', async t => {
+    for (const schema of [3, 4]) {
+        const f = fixture(t);
+        const candidate = release('b', 4);
+        const postFallback = {...f.current, schema: 4};
+        f.setCatalog([candidate]);
+        f.store.write({...f.store.read(), unattendedEnabled: false});
+        assert.equal((await f.controller().reserveCutover(cutoverPlan(candidate, f.current, postFallback))).outcome,
+            'cutover reserved');
+        const resumed = f.controller();
+        assert.equal((await resumed.finishCutover(f.current.image, schema)).outcome, 'recovered');
+        assert.equal(f.store.read().deployed.schema, schema);
+        assert.equal(f.store.read().supervisedAccepted, true);
+        assert.equal(f.store.read().unattendedEnabled, false);
+        assert.equal(f.store.read().cutover, null);
+    }
 });

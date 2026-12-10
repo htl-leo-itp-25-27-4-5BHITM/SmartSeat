@@ -126,6 +126,14 @@ completing the cutover. A recovered fallback records recovery. Successful first
 verification keeps unattended release disabled until its access and recovery
 rehearsal has been approved.
 
+For a later schema upgrade, use the same operator reservation. The
+`preFallback` must match the verified deployment. The same image may also be
+the `postFallback` after an isolated restore proves that it runs against the
+new schema. Rehearse the current image and candidate with the new migrator on
+a backup containing the existing Flyway history. Only use `migrate` for the
+production upgrade. Confirm the schema after the Job and submit `finish` with
+the observed schema and running image, including when recovering a fallback.
+
 ## Verification and recovery
 
 Use the approved dedicated idle test device. Its only traffic during verification

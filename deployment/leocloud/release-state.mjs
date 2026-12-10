@@ -9,11 +9,13 @@ export function validRelease(release) {
         && Number.isSafeInteger(release.schema) && release.schema > 0;
 }
 
-function validCutover(plan) {
+function validCutover(plan, upgrading) {
     return plan && validRelease(plan.candidate) && validRelease(plan.preFallback) && validRelease(plan.postFallback)
         && plan.preFallback.rehearsed === true && plan.postFallback.rehearsed === true
         && plan.preFallback.schema < plan.candidate.schema && plan.postFallback.schema === plan.candidate.schema
-        && new Set([plan.candidate.image, plan.preFallback.image, plan.postFallback.image]).size === 3
+        && plan.candidate.image !== plan.preFallback.image && plan.candidate.image !== plan.postFallback.image
+        && (plan.preFallback.image !== plan.postFallback.image
+            || (upgrading && plan.preFallback.commit === plan.postFallback.commit))
         && digestPattern.test(plan.migrator) && /^[a-f0-9]{64}$/.test(plan.backupSha256)
         && plan.restoreVerified === true && typeof plan.recoveryOperator === 'string'
         && plan.recoveryOperator.trim().length > 0 && plan.recoveryOperator.length <= 160
@@ -170,13 +172,21 @@ export function releaseController({store, approved, contains, rollout, smoke, no
 
     async function reserveCutover(plan) {
         const existing = store.read();
-        if (existing?.supervisedAccepted || existing?.active) return {outcome: 'another release is pending'};
-        if (!validCutover(plan)) return {outcome: 'cutover prerequisites missing'};
+        const upgrading = existing?.supervisedAccepted === true;
+        if (existing?.active) return {outcome: 'another release is pending'};
+        if (!validCutover(plan, upgrading || existing?.cutover?.upgrading === true)) {
+            return {outcome: 'cutover prerequisites missing'};
+        }
         if (existing?.cutover) {
             return {outcome: existing.cutover.plan.candidate.image === plan.candidate.image
                 ? 'cutover already reserved' : 'another release is pending'};
         }
         if (existing?.deployed.schema > plan.preFallback.schema) return {outcome: 'schema checkpoint already advanced'};
+        if (upgrading && (existing.deployed.image !== plan.preFallback.image
+                || existing.deployed.commit !== plan.preFallback.commit
+                || existing.deployed.schema !== plan.preFallback.schema || !existing.deployed.rehearsed)) {
+            return {outcome: 'pre-migration fallback does not match the deployed checkpoint'};
+        }
         if (now() < Date.parse(plan.approvedStart) || now() + plan.windowSeconds * 1000 > Date.parse(plan.approvedEnd)) {
             return {outcome: 'outside approved cutover window'};
         }
@@ -184,6 +194,8 @@ export function releaseController({store, approved, contains, rollout, smoke, no
         const candidate = releases.find(record => record.image === plan.candidate.image);
         if (!candidate || candidate.commit !== plan.candidate.commit || candidate.schema !== plan.candidate.schema
                 || !(await contains('main', candidate.commit))) return {outcome: 'not approved'};
+        if (upgrading && (candidate.commit === existing.deployed.commit
+                || !(await contains(candidate.commit, existing.deployed.commit)))) return {outcome: 'superseded'};
         for (const other of releases) {
             if (other.commit !== candidate.commit && await contains(other.commit, candidate.commit)
                     && await contains('main', other.commit)) return {outcome: 'superseded'};
@@ -192,7 +204,8 @@ export function releaseController({store, approved, contains, rollout, smoke, no
             supervisedAccepted: false,
             unattendedEnabled: false,
             deployed: plan.preFallback,
-            cutover: {phase: 'reserved', plan, deadline: now() + plan.windowSeconds * 1000}
+            cutover: {phase: 'reserved', plan, deadline: now() + plan.windowSeconds * 1000,
+                upgrading, previouslyUnattended: existing?.unattendedEnabled === true}
         });
         return {outcome: 'cutover reserved'};
     }
@@ -217,7 +230,8 @@ export function releaseController({store, approved, contains, rollout, smoke, no
         const completed = compatible.image === candidate.image;
         state.last = {release: compatible, outcome: completed ? 'verified' : 'recovered', finishedAt: now()};
         state.deployed = compatible;
-        state.supervisedAccepted = completed;
+        state.supervisedAccepted = completed || cutover.upgrading === true;
+        state.unattendedEnabled = cutover.previouslyUnattended === true;
         state.cutover = null;
         store.write(state);
         return {outcome: completed ? 'verified' : 'recovered'};
