@@ -20,7 +20,9 @@
     }
 
     function validCoordinate(value) {
-        return Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 1;
+        if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) return false;
+        const coordinate = Number(value);
+        return Number.isFinite(coordinate) && coordinate >= 0 && coordinate <= 1;
     }
 
     function formatElapsed(occupiedSince, now = Date.now()) {

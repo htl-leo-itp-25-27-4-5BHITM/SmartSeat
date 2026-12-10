@@ -17,13 +17,17 @@ test("groups extra and non-contiguous catalog seats without placeholders", () =>
     const groups = groupSeatsByFloor([
         {id: 42, name: "Ruhezone", floor: "2OG", mapX: 0.4, mapY: 0.5},
         {id: 2, name: "Fenster", floor: "1OG", mapX: 0.2, mapY: 0.3},
-        {id: 99, name: "Flexplatz", floor: "2OG", mapX: null, mapY: 2}
+        {id: 99, name: "Flexplatz", floor: "2OG", mapX: null, mapY: 0.3},
+        {id: 100, floor: "2OG", mapX: "  ", mapY: 0.3},
+        {id: 101, floor: "2OG", mapX: 0.3, mapY: 1.01},
+        {id: 102, floor: "2OG", mapX: 0, mapY: "0"},
+        {id: 103, floor: "2OG", mapX: 0.3, mapY: false}
     ], ["1OG", "2OG", "3OG"]);
 
     assert.deepEqual(groups.map(group => group.floor), ["1OG", "2OG", "3OG"]);
-    assert.deepEqual(groups.flatMap(group => group.seats.map(seat => seat.id)), [2, 42, 99]);
-    assert.deepEqual(groups[1].placeable.map(seat => seat.id), [42]);
-    assert.deepEqual(groups[1].unplaced.map(seat => seat.id), [99]);
+    assert.deepEqual(groups.flatMap(group => group.seats.map(seat => seat.id)), [2, 42, 99, 100, 101, 102, 103]);
+    assert.deepEqual(groups[1].placeable.map(seat => seat.id), [42, 102]);
+    assert.deepEqual(groups[1].unplaced.map(seat => seat.id), [99, 100, 101, 103]);
     assert.deepEqual(groups[2].seats, []);
 });
 
@@ -133,5 +137,5 @@ test("dashboard uses one socket, gates analytics, and exposes a narrow viewport 
     assert.match(html, /id="sensor-health"/);
     assert.match(html, /id="sensor-health-list"/);
     assert.match(css, /@media \(max-width: 680px\)/);
-    assert.match(css, /\.sensor-health-list \{ overflow: visible; \}/);
+    assert.doesNotMatch(css, /\boverflow(?:-[xy])?\s*:\s*(?:auto|scroll|hidden|clip)\b/);
 });
