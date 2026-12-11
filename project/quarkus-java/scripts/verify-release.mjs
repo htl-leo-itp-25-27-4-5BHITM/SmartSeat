@@ -79,7 +79,7 @@ function appVars(database) {
 }
 
 function startBroker() {
-    docker(['run', '--rm', '-d', '--name', broker, '--network', network, '-p', '127.0.0.1::1883',
+    docker(['run', '-d', '--name', broker, '--network', network, '-p', '127.0.0.1::1883',
         '--entrypoint', 'sh', '-e', 'FIXTURE_PASSWORD', 'eclipse-mosquitto:2.0.20', '-ec',
         'mosquitto_passwd -b -c /tmp/passwd release-fixture "$FIXTURE_PASSWORD"; ' +
         'chown mosquitto:mosquitto /tmp/passwd; ' +
@@ -254,7 +254,7 @@ try {
     assert(await healthy(base, '/q/health/live'));
     assert(await healthy(base, '/q/health/ready'));
     assert.equal((await json(base, '/api/dashboard/history/count/2026-01-02')).find(seat => seat.seat_id === 1)?.count, 1);
-    startBroker();
+    docker(['start', broker]);
     await waitFor('MQTT recovery before database outage', () => healthy(base, '/q/health/group/mqtt'), 45_000);
     docker(['stop', db]);
     await waitFor('database readiness failure', async () => !(await healthy(base, '/q/health/ready')));
