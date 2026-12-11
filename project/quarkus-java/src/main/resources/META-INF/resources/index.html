@@ -44,6 +44,7 @@
             <fieldset id="chart-period" class="chart-period-control">
                 <legend>Zeitraum</legend>
                 <div class="chart-period-options">
+                    <label><input type="radio" name="chart-period" value="today"><span>Heute</span></label>
                     <label><input type="radio" name="chart-period" value="14" checked><span>Letzte 14 Tage</span></label>
                     <label><input type="radio" name="chart-period" value="30"><span>Letzte 30 Tage</span></label>
                 </div>
@@ -62,16 +63,10 @@
         </div>
         <p id="chart-hour-error" role="status" hidden></p>
         <div id="chart-message" class="chart-message" role="status" hidden></div>
-        <div id="chart-content" hidden>
-            <div id="chart-graphics" class="chart-container" hidden>
-                <ul id="chart-legend" class="chart-legend" aria-label="Datenreihen"></ul>
-                <div class="chart-plot">
-                    <canvas id="myChart" aria-label="Durchschnittliche Belegung nach Uhrzeit in Prozent" role="img"></canvas>
-                </div>
-            </div>
-            <div class="chart-inspection">
-                <label>Stunde prüfen <select id="chart-inspected-hour"></select></label>
-                <div id="chart-hour-readout" aria-live="polite"></div>
+        <div id="chart-graphics" class="chart-container" hidden>
+            <ul id="chart-legend" class="chart-legend" aria-label="Datenreihen"></ul>
+            <div class="chart-plot">
+                <canvas id="myChart" aria-label="Belegte Zeit nach Uhrzeit in Prozent" role="img"></canvas>
             </div>
         </div>
     </section>

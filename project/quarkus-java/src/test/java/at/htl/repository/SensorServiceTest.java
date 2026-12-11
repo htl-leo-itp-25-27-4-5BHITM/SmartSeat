@@ -45,9 +45,9 @@ class SensorServiceTest {
 
     @Test
     void heartbeatUpdatesHealthWithoutOccupancy() {
-        when(repository.sensorExists(1L)).thenReturn(true);
+        when(repository.acceptHeartbeat(1L)).thenReturn(true);
         deliver("{\"messageType\":\"heartbeat\",\"data\":{\"id\":1}}", false);
-        verify(repository).sensorExists(1L);
+        verify(repository).acceptHeartbeat(1L);
         verify(repository, never()).updateSeatFromSensor(anyLong());
         verify(health).recordAccepted(1L, true);
         verify(health).publishCurrent();
@@ -76,7 +76,7 @@ class SensorServiceTest {
         deliver("{\"messageType\":\"heartbeat\",\"data\":{\"id\":1}}", true);
         verifyNoInteractions(repository, health);
 
-        when(repository.sensorExists(1L)).thenReturn(true);
+        when(repository.acceptHeartbeat(1L)).thenReturn(true);
         deliver("{\"messageType\":\"heartbeat\",\"data\":{\"id\":1}}", false);
         verify(health).recordAccepted(1L, true);
     }
@@ -92,7 +92,7 @@ class SensorServiceTest {
     @Test
     void unknownSeatDoesNotCreateHealth() {
         deliver("{\"messageType\":\"heartbeat\",\"data\":{\"id\":999}}", false);
-        verify(repository).sensorExists(999L);
+        verify(repository).acceptHeartbeat(999L);
         verifyNoInteractions(health);
     }
 

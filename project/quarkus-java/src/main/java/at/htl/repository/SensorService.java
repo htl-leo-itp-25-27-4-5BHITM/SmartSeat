@@ -41,7 +41,7 @@ public class SensorService {
 
         boolean accepted = observation.kind() == SensorMessage.Kind.MOTION
                 ? seatRepository.updateSeatFromSensor(observation.id())
-                : seatRepository.sensorExists(observation.id());
+                : seatRepository.acceptHeartbeat(observation.id());
 
         if (!accepted) {
             LOG.warnf("Rejected sensor message for unknown seat %d", observation.id());

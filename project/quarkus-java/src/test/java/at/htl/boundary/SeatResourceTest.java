@@ -2,6 +2,7 @@ package at.htl.boundary;
 
 import at.htl.model.Seat;
 import at.htl.model.User;
+import at.htl.repository.SeatRepository;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
@@ -23,6 +24,7 @@ class SeatResourceTest {
 
     @Inject EntityManager em;
     @Inject PasswordHelper passwordHelper;
+    @Inject SeatRepository seatRepository;
 
     @Test
     void explicitCorrectionRequiresAnAccountAndKeepsIncompleteTimingOutOfHistory() {
@@ -79,7 +81,8 @@ class SeatResourceTest {
                 .body("find { it.name == 'Koje 5'}.floor", is("2OG"))
                 .body("mapX", everyItem(allOf(greaterThanOrEqualTo(0.0f), lessThanOrEqualTo(1.0f))))
                 .body("mapY", everyItem(allOf(greaterThanOrEqualTo(0.0f), lessThanOrEqualTo(1.0f))))
-                .body("state", everyItem(anyOf(is("FREE"), is("OCCUPIED"))));
+                .body("find { it.id == 4 }.state", is("UNKNOWN"))
+                .body("find { it.id == 4 }.status", is(false));
     }
 
     @Test
@@ -153,6 +156,7 @@ class SeatResourceTest {
     }
 
     private void ensureSeatOneIsFree() {
+        seatRepository.acceptHeartbeat(1L);
         boolean free = when().get("/api/seat/getAllSeats")
                 .then().statusCode(200)
                 .extract().jsonPath().getBoolean("find { it.id == 1 }.status");

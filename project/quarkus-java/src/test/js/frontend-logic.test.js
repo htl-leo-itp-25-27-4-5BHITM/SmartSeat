@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
     buildAverageChartModel,
+    buildLiveChartModel,
     filterChartModel,
     formatElapsed,
     formatLastSeenAge,
@@ -58,6 +59,42 @@ test("keeps missing samples distinct from zero and leaves an empty average witho
     assert.deepEqual(filtered.seatSeries[0].averageMinutes, [0, null, 0]);
     assert.equal(filtered.hasData, false);
     assert.equal(buildAverageChartModel({seats: []}).hasData, false);
+});
+
+test("adds today's active occupancy to history up to the snapshot time", () => {
+    const completedSeconds = Array(24).fill(0);
+    completedSeconds[8] = 300;
+    const atUtcHour = hour => `2026-12-10T${String(hour).padStart(2, "0")}:00:00Z`;
+    const model = buildLiveChartModel({
+        date: "2026-12-10",
+        asOf: "2026-12-10T08:15:00Z",
+        hourRanges: [7, 8, 9, 10].map(hour => ({
+            hour,
+            start: atUtcHour(hour - 1),
+            end: atUtcHour(hour)
+        })),
+        seats: [{id: 1, name: "Koje", completedSeconds, occupiedSince: "2026-12-10T07:50:00Z"}]
+    });
+    const filtered = filterChartModel(model, 7, 11);
+    assert.deepEqual(filtered.seatSeries[0].values, [0, 25, 25, null]);
+    assert.deepEqual(filtered.seatSeries[0].averageMinutes, [0, 15, 15, null]);
+    assert.equal(completedSeconds[8], 300);
+    assert.equal(model.isWeekend, false);
+});
+
+test("caps today's repeated clock hour and takes the weekday from the application date", () => {
+    const model = buildLiveChartModel({
+        date: "2026-10-25",
+        asOf: "2026-10-25T02:05:00Z",
+        hourRanges: [
+            {hour: 2, start: "2026-10-25T00:00:00Z", end: "2026-10-25T01:00:00Z"},
+            {hour: 2, start: "2026-10-25T01:00:00Z", end: "2026-10-25T02:00:00Z"}
+        ],
+        seats: [{id: 1, name: "Koje", completedSeconds: Array(24).fill(0), occupiedSince: "2026-10-24T23:59:00Z"}]
+    });
+    assert.equal(model.seatSeries[0].values[2], 100);
+    assert.equal(model.seatSeries[0].averageMinutes[2], 60);
+    assert.equal(model.isWeekend, true);
 });
 
 test("calculates elapsed time from the absolute instant without a timezone offset", () => {

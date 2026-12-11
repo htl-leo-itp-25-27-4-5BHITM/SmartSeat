@@ -63,18 +63,46 @@
         return `${String(hour).padStart(2, "0")}:00`;
     }
 
-    function buildAverageChartModel(data) {
-        const seatSeries = data.seats.map(seat => ({
-            id: seat.id,
-            name: seat.name,
-            values: seat.averageSeconds.map(seconds => seconds === null ? null : seconds / 36),
-            averageMinutes: seat.averageSeconds.map(seconds => seconds === null ? null : seconds / 60)
-        }));
+    function buildChartModel(seats, secondsForSeat) {
+        const seatSeries = seats.map(seat => {
+            const seconds = secondsForSeat(seat);
+            return {
+                id: seat.id,
+                name: seat.name,
+                values: seconds.map(value => value === null ? null : value / 36),
+                averageMinutes: seconds.map(value => value === null ? null : value / 60)
+            };
+        });
         return {
             hours: Array.from({length: 24}, (_, hour) => hourLabel(hour)),
             seatSeries,
             hasData: seatSeries.some(series => series.values.some(value => value > 0))
         };
+    }
+
+    function buildAverageChartModel(data) {
+        return buildChartModel(data.seats, seat => seat.averageSeconds);
+    }
+
+    function buildLiveChartModel(data) {
+        const asOf = Date.parse(data.asOf);
+        const elapsedRanges = data.hourRanges.map(({hour, start, end}) => ({
+            hour, start: Date.parse(start), end: Math.min(asOf, Date.parse(end))
+        })).filter(range => range.start < range.end);
+        const elapsedHours = new Set(elapsedRanges.map(range => range.hour));
+        const model = buildChartModel(data.seats, seat => {
+            const seconds = [...seat.completedSeconds];
+            const occupiedSince = Date.parse(seat.occupiedSince);
+            if (Number.isFinite(occupiedSince)) {
+                for (const {hour, start, end} of elapsedRanges) {
+                    const overlap = Math.max(0, end - Math.max(occupiedSince, start)) / 1000;
+                    seconds[hour] = Math.min(3600, seconds[hour] + overlap);
+                }
+            }
+            return seconds.map((value, hour) => elapsedHours.has(hour) ? value : null);
+        });
+        const weekday = new Date(`${data.date}T00:00:00Z`).getUTCDay();
+        return {...model, isWeekend: weekday === 0 || weekday === 6};
     }
 
     function filterChartModel(model, start, end) {
@@ -164,6 +192,7 @@
         formatElapsed,
         groupSeatsByFloor,
         buildAverageChartModel,
+        buildLiveChartModel,
         filterChartModel,
         hourLabel,
         seatDataFingerprint,

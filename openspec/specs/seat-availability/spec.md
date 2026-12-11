@@ -29,6 +29,15 @@ The Map SHALL place a marker only when both of the seat's coordinates are finite
 - **WHEN** the system cannot establish a trustworthy current state for a configured seat
 - **THEN** the public view identifies the seat as `UNKNOWN` rather than reporting it as free
 
+#### Scenario: Display a seat before its first sensor report
+- **WHEN** a configured seat has received no sensor reports and has no other trustworthy occupancy evidence
+- **THEN** the Map displays `Unbekannt` and excludes the seat from the free-seat count
+
+#### Scenario: Receive the first sensor report
+- **GIVEN** a configured seat with no previously established availability and no unresolved occupancy interval
+- **WHEN** the system accepts its first heartbeat or motion observation
+- **THEN** the Map updates to `FREE` for a heartbeat or `OCCUPIED` for motion, and the known state is persisted
+
 #### Scenario: Inspect a seat without a map position
 - **WHEN** either map coordinate for a configured seat is missing or invalid
 - **THEN** its floor panel presents a selectable text entry with the seat name and state

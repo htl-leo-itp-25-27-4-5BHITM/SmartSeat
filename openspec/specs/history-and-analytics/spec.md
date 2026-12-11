@@ -86,48 +86,53 @@ The system SHALL present hourly utilization as a percentage from 0 through 100 a
 - **WHEN** the selected period and time filter contain no recorded occupancy
 - **THEN** the Chart shows an explicit no-data message with the selected dates
 
-### Requirement: Accessible analytics values
-Every value represented graphically SHALL also be obtainable without precise pointer hovering. The Chart SHALL provide a labeled hour picker that works with touch and keyboard and shows the selected hour's values in readable text. The Chart SHALL omit the `Stundenwerte anzeigen` disclosure. The presentation SHALL remain usable when series values differ substantially.
+### Requirement: Hourly chart tooltips
+The Chart SHALL show hourly values in a tooltip on the plot. A visitor can inspect an hour without hitting an exact data point.
 
-#### Scenario: Inspect an hour with pointer or keyboard
-- **WHEN** a user points near an hourly position on the plot or chooses that hour with the keyboard
-- **THEN** the system exposes the hour and values for all applicable seat series at that position
-
-#### Scenario: Request textual values
-- **WHEN** a user chooses an hour in a populated chart without using the graphical canvas
-- **THEN** the system shows the hour interval and each catalog seat's percentage and average occupied minutes using the same filtered data as the plot
-- **AND** it distinguishes a missing sample from a recorded zero
+#### Scenario: Inspect an hour on the plot
+- **WHEN** a visitor points or taps near an hourly position on the plot
+- **THEN** the tooltip shows the hour interval, percentage, and average occupied minutes for each plotted series with a value at that hour
 
 #### Scenario: Change the chart filters
 - **WHEN** a new period or hour filter takes effect and the selected range contains recorded occupancy
-- **THEN** the picker offers only the hours in the updated plot
-- **AND** after any required fetch, the readout uses the updated values for the previously inspected hour if it is still in the plot or the first plotted hour otherwise
+- **THEN** the tooltip uses the values for the hours in the updated plot
 
 #### Scenario: No recorded occupancy in the selected range
 - **WHEN** the selected period and hour filter contain no recorded occupancy
 - **THEN** the Chart shows the explicit no-data message with the selected dates
-- **AND** the hour picker and readout are cleared and hidden
+- **AND** the plot is hidden
 
 #### Scenario: Large differences between values
 - **WHEN** one displayed value is substantially larger than another
 - **THEN** both values remain discoverable and are not made unreachable by the larger visual mark
 
 ### Requirement: Responsive chart layout
-The Chart plot, filters, and hourly readout SHALL fit the available content width at supported desktop, laptop, and phone viewport sizes. Axes, series names, and controls SHALL remain readable and reachable without horizontal scrolling or a nested chart scrollbar.
+The Chart plot, legend, and filters SHALL fit the available content width at supported desktop, laptop, and phone viewport sizes. Axes, series names, and controls SHALL remain readable and reachable without horizontal scrolling or a nested chart scrollbar.
 
 #### Scenario: Narrow viewport
 - **WHEN** a visitor opens the Chart on a phone-sized viewport with custom hour filters or long seat names
-- **THEN** the controls and textual results wrap as needed and the canvas stays within its chart card
+- **THEN** the controls and legend entries wrap as needed and the canvas stays within its chart card
 
 #### Scenario: Short viewport and resize
 - **WHEN** a visitor opens the Chart in a short desktop viewport or resizes an already visible Chart
 - **THEN** the plot resizes with its card and keeps its labels and controls accessible
 - **AND** the page can scroll vertically when the complete Chart needs more room
 
-### Requirement: Rolling averages by local clock hour
-The public Chart SHALL offer two periods in the configured application time zone, the last 14 and 30 complete local calendar days. The last 14 days SHALL be the default. A rolling period SHALL end at the start of today. The Chart SHALL prominently display the inclusive first and last dates for the active period, including when no occupancy was recorded.
+### Requirement: Current day by local clock hour
+The public Chart SHALL offer a Today period that selects the current calendar date in the configured application time zone and displays that date. Its hourly values SHALL include completed occupancy and the elapsed portion of active intervals from that date, capped at one hour per seat and clock hour. The Chart SHALL refresh Today while visible and switch to the new date at the application's local midnight.
 
-For each catalog seat and clock hour, the system SHALL average the eligible days' occupied time from completed history in that hour. It SHALL use the existing hourly overlap measure and daily one-hour cap. An eligible day with no recorded occupancy for that seat-hour contributes zero. A clock hour skipped by a daylight-saving transition contributes no sample on that day. A repeated clock hour contributes one capped sample. The Chart SHALL provide the same mean as utilization percent and as average occupied minutes per hour through chart inspection and accessible textual values.
+#### Scenario: View today's occupancy
+- **WHEN** a visitor selects Today
+- **THEN** the Chart shows hourly occupancy for the current application date, with future hours having no value
+
+#### Scenario: Apply school hours on a weekend
+- **WHEN** Today and School hours are selected on a Saturday or Sunday in the configured application time zone
+- **THEN** the Chart shows the selected date and a no-data message
+
+### Requirement: Rolling averages by local clock hour
+The public Chart SHALL offer two rolling periods in the configured application time zone, the last 14 and 30 complete local calendar days. The last 14 days SHALL be the default. A rolling period SHALL end at the start of today. The Chart SHALL prominently display the inclusive first and last dates for the active period, including when no occupancy was recorded.
+
+For each catalog seat and clock hour, the system SHALL average the eligible days' occupied time from completed history in that hour. It SHALL use the existing hourly overlap measure and daily one-hour cap. An eligible day with no recorded occupancy for that seat-hour contributes zero. A clock hour skipped by a daylight-saving transition contributes no sample on that day. A repeated clock hour contributes one capped sample. The Chart tooltip SHALL provide the same mean as utilization percent and as average occupied minutes per hour.
 
 #### Scenario: Average the same hour across two weeks
 - **WHEN** Last 14 days and All day are selected and a seat records 30 occupied minutes in the 09:00 hour on seven of the 14 days and zero on the other seven
@@ -149,7 +154,7 @@ For each catalog seat and clock hour, the system SHALL average the eligible days
 - **THEN** the skipped hour is omitted from its denominator on that date and the repeated hour counts as one sample with the existing one-hour cap
 
 ### Requirement: Chart time filters
-The public Chart SHALL offer All day, School hours, and a custom range of whole local clock hours. All day SHALL be the default and include all days and all 24 hour labels from 00:00 through 23:00. School hours SHALL include Monday through Friday and hour starts at or after 07:00 and before 22:00. A custom range SHALL include all calendar days and use an inclusive start and exclusive end within one local day. The Chart SHALL use the same selected hours for the plot, chart inspection, and accessible text. It SHALL store and restore the active period, hour preset, and last valid custom bounds in browser-local storage when available.
+The public Chart SHALL offer All day, School hours, and a custom range of whole local clock hours. All day SHALL be the default and include all days and all 24 hour labels from 00:00 through 23:00. School hours SHALL include Monday through Friday and hour starts at or after 07:00 and before 22:00. A custom range SHALL include all calendar days and use an inclusive start and exclusive end within one local day. The Chart SHALL use the same selected hours for the plot and tooltip. It SHALL store and restore the active period, hour preset, and last valid custom bounds in browser-local storage when available.
 
 #### Scenario: School-hours average
 - **WHEN** Last 14 days and School hours are selected

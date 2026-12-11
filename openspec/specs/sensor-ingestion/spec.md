@@ -7,7 +7,7 @@ Defines the MQTT observation contract and the validation and reliability rules t
 ## Requirements
 
 ### Requirement: MQTT observation contract
-The ingestion service SHALL extend its existing parser to consume strict non-retained JSON envelopes from the configured `pico-data` channel using an outer object containing exactly `messageType` and object-valued `data`. A `motion` message SHALL contain a positive seat `id` and boolean `motion` equal to `true`; a `heartbeat` message SHALL contain a positive seat `id`. A numeric identifier or a string containing only a positive integer SHALL be accepted. A valid motion message SHALL start or refresh occupancy and establish timestamped sensor liveness, while a valid heartbeat SHALL establish liveness without affecting occupancy.
+The ingestion service SHALL extend its existing parser to consume strict non-retained JSON envelopes from the configured `pico-data` channel using an outer object containing exactly `messageType` and object-valued `data`. A `motion` message SHALL contain a positive seat `id` and boolean `motion` equal to `true`; a `heartbeat` message SHALL contain a positive seat `id`. A numeric identifier or a string containing only a positive integer SHALL be accepted. A valid motion message SHALL start or refresh occupancy and establish timestamped sensor liveness, while a valid heartbeat SHALL establish liveness without starting, refreshing, or releasing an occupancy interval.
 
 An explicit deployment setting SHALL additionally allow the exact former flat motion shape containing only `id` and `motion=true`. The parser branch SHALL remain available when the setting is disabled, but disabled flat messages SHALL be rejected. The legacy `status` contract SHALL never be accepted.
 
