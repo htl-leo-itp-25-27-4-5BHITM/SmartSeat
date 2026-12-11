@@ -12,6 +12,24 @@ and records the verified commit, image digest and image ID in the
 executor and pre-cutover fallback digests. The release starts with production
 deployment pending.
 
+For GitHub Actions delivery, create the `production` environment and restrict
+its deployment branches to `main`. Set `SMARTSEAT_DELIVERY_TOKEN` as an
+environment secret using the delivery credential from `smartseat-executor-auth`.
+Set the repository variable `SMARTSEAT_RELEASE_ORIGIN` to the approved HTTPS
+origin that routes `/release` to the production executor. Use the `executor`
+digest from the published release artifact to install the version that supports
+activation. The GitHub job can check the route and credential while unattended
+delivery is still disabled. Enable unattended delivery after confirming that
+the runner reaches the executor with the restricted credential.
+
+The LeoCloud job sends the exact image digest published by the preceding job.
+The operator still approves each digest and its schema in the release catalog.
+After adding a published digest to the catalog, rerun the `LeoCloud production
+release` job. This reuses the publication from the original run. The job summary
+records verification, a stale release skip, or the reason delivery is pending
+or failed. The original `smartseat-release` artifact remains the publication
+record for supervised deployment.
+
 ## PostgreSQL
 
 Rehearse the upgrade on a restored copy and retain evidence of the original
@@ -83,6 +101,10 @@ the supervised cutover. Its service account can read and patch the named
 application Deployment. Delivery callers get an HTTP credential and select a
 digest from the operator-owned release catalog.
 
+On LeoCloud, apply `executor-ingress.yaml` in the SmartSeat namespace. LeoCloud
+terminates TLS for the assigned hostname. This Ingress routes only the exact
+`/release` path to the executor. Use the cluster connection for `/cutover`.
+
 | Resource | Required keys or content |
 | --- | --- |
 | ConfigMap `smartseat-executor-settings` | `SMARTSEAT_RELEASE_REPOSITORY`, `SMARTSEAT_RELEASE_WINDOW_SECONDS`, `SMARTSEAT_RELEASE_SMOKE_ARGUMENTS` |
@@ -125,6 +147,13 @@ action `finish` with its `image` and confirmed numeric `schema` to
 completing the cutover. A recovered fallback records recovery. Successful first
 verification keeps unattended release disabled until its access and recovery
 rehearsal has been approved.
+
+After confirming the restricted TLS route and rehearsed recovery, use the
+operator credential over the operator connection to send
+`{"action":"enable-unattended"}` to `POST /cutover`. The executor requires a
+verified supervised cutover with a rehearsed deployed image and no active
+release. Check `unattendedEnabled` using `GET /release`. The delivery credential
+only needs `GET` and `POST` on `/release`.
 
 For a later schema upgrade, use the same operator reservation. The
 `preFallback` must match the verified deployment. The same image may also be
