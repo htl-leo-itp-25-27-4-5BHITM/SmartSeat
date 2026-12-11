@@ -254,7 +254,8 @@ try {
     assert(await healthy(base, '/q/health/live'));
     assert(await healthy(base, '/q/health/ready'));
     assert.equal((await json(base, '/api/dashboard/history/count/2026-01-02')).find(seat => seat.seat_id === 1)?.count, 1);
-    docker(['start', broker]);
+    docker(['rm', broker]);
+    startBroker();
     await waitFor('MQTT recovery before database outage', () => healthy(base, '/q/health/group/mqtt'), 45_000);
     docker(['stop', db]);
     await waitFor('database readiness failure', async () => !(await healthy(base, '/q/health/ready')));

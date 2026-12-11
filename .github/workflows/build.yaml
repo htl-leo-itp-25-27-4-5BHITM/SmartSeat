@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Test dashboard logic
@@ -163,7 +163,7 @@ jobs:
           cache-dependency-path: |
             project/quarkus-java/db/pom.xml
             project/pico-terminal-simulator/pom.xml
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Rehearse PostgreSQL migration and ownership handoff
@@ -306,7 +306,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Request and record the verified LeoCloud release
