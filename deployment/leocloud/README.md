@@ -6,8 +6,16 @@ Set `SmartSeat required checks` as a required GitHub Actions status check for pu
 requests into `main`. Require pull requests and disallow bypass for the identities
 used to verify the rule. Use a disposable pull request to make a frontend or
 OpenSpec check fail, confirm GitHub reports the merge as blocked, then repair or
-close the pull request. The workflow publishes from a successful push to `main`
-and records the verified commit, image digest and image ID in the
+close the pull request. The workflow summary lists selected and skipped jobs and
+the reason for each decision. Unknown inputs and shared CI changes select the
+full suite. An unsuccessful selection or an unsuccessful selected job blocks
+the required status.
+
+On a push to `main`, changes to release inputs and full fallback runs publish
+after the required checks and production validation pass. Production validation
+includes the database and recovery rehearsals and the MQTT and WebSocket smoke
+test. Documentation-only and OpenSpec-only pushes skip publishing. The workflow
+records the verified commit, image digest and image ID in the
 `smartseat-release` artifact. The artifact includes the checked migration bundle,
 executor and pre-cutover fallback digests. The release starts with production
 deployment pending.
