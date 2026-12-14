@@ -19,7 +19,7 @@
         document.head.appendChild(favicon);
 
         document.addEventListener('DOMContentLoaded', () => {
-            for (const filename of ['frontend-logic.js', 'dashboard.js']) {
+            for (const filename of ['frontend-logic.js', 'availability.js', 'dashboard.js']) {
                 const script = document.createElement('script');
                 script.async = false;
                 script.src = `./scripts/${filename}?${timestamp}`;
@@ -109,13 +109,16 @@
                 <div id="sensor-health-list" class="sensor-health-list panel-list"></div>
             </section>
 
-            <section id="section3" aria-labelledby="leaderboard-title">
-                <h2 class="panel-title" id="leaderboard-title">Leaderboard</h2>
-                <div class="leaderboard-body">
-                    <ol id="leaderboard-list" class="leaderboard-list panel-list"
-                        aria-label="Leaderboard-Einträge"></ol>
-                    <p class="leaderboard-empty">Noch keine Einträge.</p>
+            <section id="section3" aria-labelledby="availability-title">
+                <h2 class="panel-title" id="availability-title">Sensorverfügbarkeit</h2>
+                <div id="history-days" role="group" aria-label="Tag auswählen"></div>
+                <div class="history-legend">
+                    <span data-state="ONLINE">Online</span><span data-state="STALE">Verzögert</span>
+                    <span data-state="OFFLINE">Offline</span><span data-state="UNKNOWN">Unbekannt</span>
                 </div>
+                <div id="history-status" role="status"></div>
+                <button type="button" id="history-retry" hidden>Erneut versuchen</button>
+                <div id="history-rows"></div>
             </section>
         </div>
     </main>

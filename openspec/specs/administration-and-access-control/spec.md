@@ -62,14 +62,14 @@ An authenticated administrator SHALL be able to read and change the inactivity d
 - **THEN** the system rejects the request and preserves the existing duration
 
 ### Requirement: Responsive administrative workspace
-The administrative workspace SHALL keep all authorized controls and results readable, reachable, and operable at supported desktop, laptop, and phone viewport sizes. It SHALL present seat management, inactivity duration, leaderboard, and sensor status with consistent card headings, padding, and spacing. The dashboard SHALL omit synthetic history generation controls.
+The dashboard SHALL keep all authorized controls and results readable and usable on desktop, laptop and phone. Seat management, inactivity duration, availability timeline and sensor status SHALL share consistent card headings, padding and spacing. It SHALL omit synthetic history controls.
 Seat renaming SHALL be operable with a keyboard and SHALL preserve the open editor, draft, and focus across live updates while the seat remains in the catalog.
 
 #### Scenario: Wide viewport
 - **WHEN** the dashboard is open on a wide viewport
-- **THEN** seat management sits above inactivity duration in the left column, and sensor status sits above the leaderboard in the wider right column
+- **THEN** seat management sits above inactivity duration in the left column, and sensor status sits above the availability timeline in the wider right column
 - **AND** the two columns share top and bottom edges, and each card has space for its controls or list
-- **AND** inactivity duration and the leaderboard have the same height
+- **AND** inactivity duration and the availability timeline have the same height
 - **AND** the seat tiles and sensor rows distribute the available height within their panels
 
 #### Scenario: Seat management order
@@ -91,14 +91,12 @@ Seat renaming SHALL be operable with a keyboard and SHALL preserve the open edit
 - **AND** the page can scroll to every control
 
 #### Scenario: Leaderboard exceeds available height
-- **WHEN** the leaderboard requires more space than fits on screen
-- **THEN** its panel grows to include every entry, and the page can scroll to the final entry
-- **AND** the panel and list have no scrollbar of their own
+- **WHEN** the timeline replacing the leaderboard has more sensors than fit vertically
+- **THEN** the panel grows and page scrolling reaches every row without nested scrolling
 
 #### Scenario: Leaderboard has no entries yet
-- **WHEN** the leaderboard is empty or waiting for its first results
-- **THEN** the panel reserves the height of five standard result rows and displays an empty message
-- **AND** the panel can grow when results require more space
+- **WHEN** the dashboard opens without leaderboard entries or recorded sensor observations
+- **THEN** the replacement panel shows UNKNOWN for elapsed time per configured seat and an empty message if no seats exist
 
 #### Scenario: A seat or sensor list exceeds available height
 - **WHEN** seat or sensor entries require more space than fits on screen
@@ -152,3 +150,27 @@ The existing administrative dashboard SHALL present every configured sensor with
 #### Scenario: Narrow viewport
 - **WHEN** an administrator views sensor health on a phone-sized viewport
 - **THEN** every sensor's name, state, and available last-seen information remains readable and reachable
+
+### Requirement: Daily availability panel
+The dashboard SHALL replace the leaderboard with a shared local time axis and one labeled horizontal timeline per seat. It SHALL offer seven selectable dates, show online percentage, offline and unknown duration, and distinguish ONLINE, STALE, OFFLINE and UNKNOWN with a legend and accessible text.
+
+#### Scenario: Inspect an interruption
+- **WHEN** an administrator opens the dashboard and selects an interval by pointer, keyboard or touch
+- **THEN** today is initially selected and the details identify the seat, status, local start, end and duration
+- **AND** future time remains blank and unavailable percentages display a dash
+
+#### Scenario: Live and historical views
+- **WHEN** live health changes or the socket reconnects
+- **THEN** today's view refreshes without a page reload and a selected past day stays selected while available
+- **AND** at local midnight the date choices roll forward and a viewer following today or viewing an expired date moves to the new today
+
+#### Scenario: Failed history request
+- **WHEN** loading the selected day fails
+- **THEN** the panel shows a retry option without presenting another day's data or implying a sensor outage
+
+### Requirement: Protected availability history
+The server SHALL require an authenticated administrator session for every daily history read.
+
+#### Scenario: Direct request
+- **WHEN** a caller supplies only a client-side login flag or an expired session
+- **THEN** the server denies the request without disclosing history

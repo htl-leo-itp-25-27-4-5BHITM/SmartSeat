@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SensorHealthService {
     record RuntimeState(Instant lastSeenAt, boolean envelopeSeen) {}
 
+    @Inject HealthRecorder recorder;
     @Inject Clock clock;
     @Inject SensorHealthConfig config;
     @Inject SeatRepository seatRepository;
@@ -23,8 +24,9 @@ public class SensorHealthService {
     private final Map<Long, RuntimeState> runtime = new ConcurrentHashMap<>();
     private final Map<Long, SensorHealthState> publishedStates = new ConcurrentHashMap<>();
 
-    public void recordAccepted(long seatId, boolean envelope) {
+    public synchronized void recordAccepted(long seatId, boolean envelope) {
         Instant now = clock.instant();
+        if (recorder != null && (envelope || hasSeenEnvelope(seatId))) recorder.record(runtime, seatId, now);
         runtime.compute(seatId, (ignored, old) ->
                 new RuntimeState(now, envelope || (old != null && old.envelopeSeen())));
     }
@@ -58,7 +60,8 @@ public class SensorHealthService {
     }
 
     @Scheduled(every = "1s")
-    void evaluateAgeTransitions() {
+    synchronized void evaluateAgeTransitions() {
+        if (recorder != null) recorder.record(runtime, null, clock.instant());
         boolean changed = false;
         for (var seat : seatRepository.getAllSeats()) {
             SensorHealthState current = stateFor(seat.id());

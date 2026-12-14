@@ -32,21 +32,25 @@
                 <p id="sensor-health-summary">30 online, 0 verzögert, 0 nicht erreichbar, 0 unbekannt (30 gesamt)</p>
                 <div id="sensor-health-list" class="sensor-health-list panel-list"></div>
             </section>
-            <section id="section3" aria-labelledby="leaderboard-title">
-                <h2 class="panel-title" id="leaderboard-title">Leaderboard</h2>
-                <div class="leaderboard-body">
-                    <ol id="leaderboard-list" class="leaderboard-list panel-list"
-                        aria-label="Leaderboard-Einträge"></ol>
-                    <p class="leaderboard-empty">Noch keine Einträge.</p>
+            <section id="section3" aria-labelledby="availability-title">
+                <h2 class="panel-title" id="availability-title">Sensorverfügbarkeit</h2>
+                <div id="history-days" role="group" aria-label="Tag auswählen"></div>
+                <div class="history-legend">
+                    <span data-state="ONLINE">Online</span><span data-state="STALE">Verzögert</span>
+                    <span data-state="OFFLINE">Offline</span><span data-state="UNKNOWN">Unbekannt</span>
                 </div>
+                <div id="history-status" role="status"></div>
+                <button type="button" id="history-retry" hidden>Erneut versuchen</button>
+                <div id="history-rows"></div>
             </section>
         </div>
     </main>
 </div>
+<script src="/scripts/availability.js"></script>
 <script src="/scripts/frontend-logic.js"></script>
 <script>
     const seats = document.getElementById("seat-list");
-    const leaderboard = document.getElementById("leaderboard-list");
+    const rows = [];
     const sensors = document.getElementById("sensor-health-list");
     for (let index = 1; index <= 30; index += 1) {
         const name = `Testplatz ${index}`;
@@ -62,14 +66,13 @@
         row.append(button);
         seats.append(row);
 
-        const item = document.createElement("li");
-        item.textContent = `${name} – ${index} Minuten`;
-        leaderboard.append(item);
+        rows.push({id:index, name, intervals:[{state:"ONLINE", start:0, end:43200000}]});
 
         sensors.append(SmartSeatLogic.createSensorHealthRow(document, {
             id: index, name, sensorHealthState: "ONLINE", sensorLastSeenAt: new Date().toISOString()
         }));
     }
+    availability.render({date:"1970-01-01", start:0, nextMidnight:86400000, zone:"UTC", seats:rows});
 </script>
 </body>
 </html>

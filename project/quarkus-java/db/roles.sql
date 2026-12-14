@@ -24,7 +24,7 @@ BEGIN
     END IF;
 
     -- Identity generators and indexes follow table ownership automatically.
-    FOREACH object_name IN ARRAY ARRAY['duration', 'history', 'seat', 'seatlocation', 'users', 'incomplete_occupancy']::name[]
+    FOREACH object_name IN ARRAY ARRAY['duration', 'history', 'seat', 'seatlocation', 'users', 'incomplete_occupancy', 'sensor_health_history', 'sensor_checkpoint']::name[]
     LOOP
         IF to_regclass(format('public.%I', object_name)) IS NOT NULL THEN
             EXECUTE format('ALTER TABLE public.%I OWNER TO %I', object_name, migration_role);
