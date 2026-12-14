@@ -62,15 +62,14 @@ An authenticated administrator SHALL be able to read and change the inactivity d
 - **THEN** the system rejects the request and preserves the existing duration
 
 ### Requirement: Responsive administrative workspace
-The dashboard SHALL keep all authorized controls and results readable and usable on desktop, laptop and phone. Seat management, inactivity duration, availability timeline and sensor status SHALL share consistent card headings, padding and spacing. It SHALL omit synthetic history controls.
+The dashboard SHALL keep all authorized controls and results readable and usable on desktop, laptop and phone. Seat management, inactivity duration, and the unified availability panel SHALL share consistent card headings, padding and spacing. It SHALL omit synthetic history controls.
 Seat renaming SHALL be operable with a keyboard and SHALL preserve the open editor, draft, and focus across live updates while the seat remains in the catalog.
 
 #### Scenario: Wide viewport
 - **WHEN** the dashboard is open on a wide viewport
-- **THEN** seat management sits above inactivity duration in the left column, and sensor status sits above the availability timeline in the wider right column
-- **AND** the two columns share top and bottom edges, and each card has space for its controls or list
-- **AND** inactivity duration and the availability timeline have the same height
-- **AND** the seat tiles and sensor rows distribute the available height within their panels
+- **THEN** seat management sits above inactivity duration in the left column, and Sensorverfügbarkeit occupies the full wider right column without a separate Sensorstatus card or leaderboard
+- **AND** the panel aligns with the top of seat management and the bottom of inactivity duration
+- **AND** seat tiles and availability rows distribute spare height within their panels
 
 #### Scenario: Seat management order
 - **WHEN** an administrator opens seat management or renames a seat
@@ -83,7 +82,7 @@ Seat renaming SHALL be operable with a keyboard and SHALL preserve the open edit
 
 #### Scenario: Medium viewport
 - **WHEN** a medium viewport still has enough width for two usable columns
-- **THEN** the two columns keep equal total heights, and their inputs and buttons remain readable and operable
+- **THEN** the unified panel spans both left cards and the two columns keep equal total heights, and their inputs and buttons remain readable and operable
 
 #### Scenario: Narrow viewport
 - **WHEN** a dashboard viewport is too narrow for two usable columns
@@ -91,12 +90,12 @@ Seat renaming SHALL be operable with a keyboard and SHALL preserve the open edit
 - **AND** the page can scroll to every control
 
 #### Scenario: Leaderboard exceeds available height
-- **WHEN** the timeline replacing the leaderboard has more sensors than fit vertically
+- **WHEN** the availability panel has more sensors than fit vertically
 - **THEN** the panel grows and page scrolling reaches every row without nested scrolling
 
 #### Scenario: Leaderboard has no entries yet
-- **WHEN** the dashboard opens without leaderboard entries or recorded sensor observations
-- **THEN** the replacement panel shows UNKNOWN for elapsed time per configured seat and an empty message if no seats exist
+- **WHEN** the dashboard opens without recorded sensor observations
+- **THEN** the availability panel shows UNKNOWN for elapsed time per configured seat and an empty message if no seats exist
 
 #### Scenario: A seat or sensor list exceeds available height
 - **WHEN** seat or sensor entries require more space than fits on screen
@@ -125,11 +124,11 @@ The system SHALL record the time, authenticated administrator identity, target, 
 - **THEN** an audit record identifies who changed which value and when
 
 ### Requirement: Administrative sensor-health presentation
-The existing administrative dashboard SHALL present every configured sensor with its seat name, textual health state of `UNKNOWN`, `ONLINE`, `STALE`, or `OFFLINE`, and a human-readable last-seen age when available. The presentation SHALL update without a page reload, remain usable at supported viewport sizes, and SHALL NOT rely on color alone. This change SHALL retain the dashboard's existing login and access behavior rather than introducing a new server-side session or WebSocket authorization mechanism.
+The dashboard SHALL show each configured sensor's seat name, current textual state (`UNKNOWN`, `ONLINE`, `STALE` or `OFFLINE`) and human-readable last-seen age when available in its availability row. It SHALL update without a reload, remain usable at supported viewport sizes and SHALL NOT rely on color alone. It SHALL preserve existing login and access behavior without adding server sessions or WebSocket authorization.
 
 #### Scenario: Administrator opens dashboard
 - **WHEN** an administrator passes the dashboard's unchanged existing client login and opens the administrative workspace
-- **THEN** a sensor-health element shows every configured sensor and its current textual health state
+- **THEN** each configured seat has one availability row with a clearly labeled current textual state and last-seen age when available
 
 #### Scenario: Sensor becomes unreachable
 - **WHEN** a displayed sensor transitions from `ONLINE` through `STALE` to `OFFLINE`
@@ -152,7 +151,7 @@ The existing administrative dashboard SHALL present every configured sensor with
 - **THEN** every sensor's name, state, and available last-seen information remains readable and reachable
 
 ### Requirement: Daily availability panel
-The dashboard SHALL replace the leaderboard with a shared local time axis and one labeled horizontal timeline per seat. It SHALL offer seven selectable dates, show online percentage, offline and unknown duration, and distinguish ONLINE, STALE, OFFLINE and UNKNOWN with a legend and accessible text.
+The dashboard SHALL show a shared local time axis and one labeled horizontal timeline per seat. It SHALL offer seven selectable dates, show online percentage, offline and unknown duration, and distinguish ONLINE, STALE, OFFLINE and UNKNOWN with a legend and accessible text.
 
 #### Scenario: Inspect an interruption
 - **WHEN** an administrator opens the dashboard and selects an interval by pointer, keyboard or touch
@@ -166,7 +165,16 @@ The dashboard SHALL replace the leaderboard with a shared local time axis and on
 
 #### Scenario: Failed history request
 - **WHEN** loading the selected day fails
-- **THEN** the panel shows a retry option without presenting another day's data or implying a sensor outage
+- **THEN** available live readings remain visible and the panel shows a retry option without presenting another day's data or implying a sensor outage
+
+#### Scenario: Compare a past day with current health
+- **WHEN** an administrator selects a past day and a sensor recovers
+- **THEN** the same seat's live label and age update while its selected date, recorded intervals and daily totals remain unchanged
+
+#### Scenario: Dashboard connection interrupted
+- **WHEN** the live feed disconnects while a day is displayed
+- **THEN** the panel indicates the connection loss and identifies any retained live readings as outdated without marking sensors offline
+- **AND** a fresh snapshot restores current readings without changing the selected day
 
 ### Requirement: Protected availability history
 The server SHALL require an authenticated administrator session for every daily history read.
