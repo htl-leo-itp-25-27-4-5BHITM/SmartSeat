@@ -36,32 +36,58 @@ const availability = (() => {
         }
     }
 
-    function render(data) {
-        ticks = [];
-        const start = +new Date(data.start), end = +new Date(data.nextMidnight);
-        const length = end - start;
-        const format = new Intl.DateTimeFormat("de-AT", {timeZone:data.zone, hour:"2-digit",
-            minute:"2-digit", second:"2-digit", hourCycle:"h23", timeZoneName:"shortOffset"});
-        const axis = element("div", "history-axis");
-        for (let h = 0; h <= 24; h += 6) {
-            const offset = h ? length - (24 - h) * 3600000 : 0;
-            const tick = element("span", "", String(h).padStart(2,"0") + ":00");
-            tick.style.left = 100 * offset / length + "%";
-            axis.append(tick);
+    let live, fresh = false;
+    const readings = new Map();
+
+    function updateReadings() {
+        for (const [id, label] of readings) {
+            const sensor = live?.get(id);
+            if (!sensor) continue;
+            const state = SmartSeatLogic.normalizeHealthState(sensor.sensorHealthState);
+            label.dataset.state = state;
+            const age = SmartSeatLogic.formatLastSeenAge(sensor.sensorLastSeenAt);
+            const text = (fresh ? "Jetzt" : "Veraltet") + " · " + state + " · " + age;
+            if (label.textContent !== text) label.textContent = text;
         }
+    }
+
+    function render(data) {
+        readings.clear();
+        const history = new Map(data?.seats.map(seat => [seat.id, seat]));
+        const catalog = live ?? history;
+        ticks = [];
+        const length = data && new Date(data.nextMidnight) - new Date(data.start);
+        const format = data && new Intl.DateTimeFormat("de-AT", {timeZone:data.zone, hour:"2-digit",
+            minute:"2-digit", second:"2-digit", hourCycle:"h23", timeZoneName:"shortOffset"});
         const previous = new Map([...rows.querySelectorAll("select")].map(s => [s.id, s.value]));
         const focused = rows.contains(document.activeElement) && document.activeElement.id;
-        rows.replaceChildren(axis);
-        if (!data.seats.length) rows.replaceChildren(element("p", "", "Keine Sensoren eingerichtet."));
-        for (const seat of data.seats) {
+        rows.replaceChildren();
+        if (catalog.size && data) {
+            const axis = element("div", "history-axis");
+            for (let h = 0; h <= 24; h += 6) {
+                const offset = h ? length - (24 - h) * 3600000 : 0;
+                const tick = element("span", "", String(h).padStart(2,"0") + ":00");
+                tick.style.left = 100 * offset / length + "%";
+                axis.append(tick);
+            }
+            rows.append(axis);
+        }
+        if (!catalog.size && (live || data)) rows.append(element("p", "", "Keine Sensoren eingerichtet."));
+        for (const {id, name} of catalog.values()) {
             const row = element("div", "history-row");
             const heading = element("div", "history-heading");
-            const totals = element("span", "history-totals");
-            heading.append(element("strong", "", seat.name), totals);
+            const reading = element("span", "history-live", "Warte auf Live-Daten …");
+            readings.set(id, reading);
+            heading.append(element("strong", "", name), reading);
+            row.append(heading);
+            rows.append(row);
+            const seat = history.get(id);
+            if (!seat) continue;
+            const totals = element("div", "history-totals");
             const track = element("div", "history-track");
             const details = element("select", "history-detail");
             details.id = "interval-" + seat.id;
-            details.setAttribute("aria-label", seat.name + " · Zeitabschnitt");
+            details.setAttribute("aria-label", name + " · Zeitabschnitt");
             let known = 0, online = 0, offline = 0, unknown = 0;
             for (const interval of seat.intervals) {
                 const from = +new Date(interval.start), to = +new Date(interval.end);
@@ -78,15 +104,15 @@ const availability = (() => {
                 const description = describe(to);
                 const option = new Option(description, String(from));
                 details.add(option);
-                bar.title = seat.name + " · " + description;
-                bar.onclick = () => { details.value = option.value; details.focus({preventScroll:true}); };
+                bar.title = name + " · " + description;
+                bar.onclick = () => { details.value = option.value; details.onchange(); details.focus({preventScroll:true}); };
                 track.append(bar);
                 if (interval === seat.intervals.at(-1)) {
                     ticks.push(now => {
                         const extra = Math.max(0, now - to);
                         bar.style.width = 100 * (elapsed + extra) / length + "%";
                         option.text = describe(to + extra);
-                        bar.title = seat.name + " · " + option.text;
+                        bar.title = name + " · " + option.text;
                         if (option.selected) details.onchange();
                         updateTotals(extra, interval.state);
                     });
@@ -107,9 +133,9 @@ const availability = (() => {
             const description = element("output", "history-description");
             details.onchange = () => { description.textContent = details.selectedOptions[0]?.text ?? ""; };
             details.onchange();
-            row.append(heading, track, details, description);
-            rows.append(row);
+            row.append(totals, track, details, description);
         }
+        updateReadings();
         if (focused) document.getElementById(focused)?.focus({preventScroll:true});
     }
 
@@ -119,7 +145,7 @@ const availability = (() => {
         pending = null;
         const id = ++request;
         if (date !== selected || !current) {
-            rows.replaceChildren();
+            render(null);
             status.textContent = "Verlauf wird geladen …";
             current = null;
         }
@@ -155,7 +181,7 @@ const availability = (() => {
         } catch {
             if (id !== request) return;
             current = null;
-            rows.replaceChildren();
+            render(null);
             status.textContent = "Verlauf konnte nicht geladen werden.";
             retry.hidden = false;
         }
@@ -172,6 +198,7 @@ const availability = (() => {
     retry.onclick = () => load(selected);
     setInterval(() => {
         if (!active) return;
+        updateReadings();
         const now = Date.now() + serverOffset;
         const next = dateKey(now);
         if (next !== today) {
@@ -199,11 +226,22 @@ const availability = (() => {
         },
         connection(value) {
             connected = value;
-            if (value && active) load(selected);
+            if (!connected) {
+                fresh = false;
+                updateReadings();
+            } else if (active) load(selected);
         },
         snapshot(seats) {
-            const next = JSON.stringify(seats.map(s => [s.id, s.name, s.sensorHealthState]));
-            if (next !== fingerprint) refresh();
+            const ordered = [...seats].sort((a, b) => a.id - b.id);
+            const catalogChanged = !live || live.size !== ordered.length ||
+                ordered.some(s => live.get(s.id)?.name !== s.name);
+            live = new Map(ordered.map(s => [s.id, s]));
+            fresh = true;
+            if (catalogChanged) render(current);
+            else updateReadings();
+
+            const next = JSON.stringify(ordered.map(s => [s.id, s.sensorHealthState]));
+            if (fingerprint !== undefined && next !== fingerprint) refresh();
             fingerprint = next;
         }
     };

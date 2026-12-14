@@ -177,26 +177,12 @@ async function updateDuration() {
 }
 
 const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-let sensorHealthData = [];
 let seatSocket;
 let seatReconnectTimer;
 function applySeatSnapshot(snapshot) {
     const seats = Array.isArray(snapshot) ? snapshot : [snapshot];
     availability.snapshot(seats);
-    sensorHealthData = seats;
     renderSeats(seats);
-    renderSensorHealth();
-}
-
-function renderSensorHealth(now = Date.now()) {
-    const list = document.getElementById("sensor-health-list");
-    const summaryElement = document.getElementById("sensor-health-summary");
-    if (!list || !summaryElement) return;
-    list.replaceChildren(...sensorHealthData.map(sensor =>
-        SmartSeatLogic.createSensorHealthRow(document, sensor, now)));
-    const summary = SmartSeatLogic.healthSummary(sensorHealthData);
-    summaryElement.textContent = `${summary.ONLINE} online, ${summary.STALE} verzögert, ` +
-        `${summary.OFFLINE} nicht erreichbar, ${summary.UNKNOWN} unbekannt (${summary.total} gesamt)`;
 }
 
 function setHealthConnection(connected) {
@@ -224,12 +210,6 @@ function connectSeats() {
 
 setHealthConnection(false);
 connectSeats();
-setInterval(() => {
-    const now = Date.now();
-    document.querySelectorAll("#sensor-health-list .sensor-health-age").forEach((age, index) => {
-        age.textContent = SmartSeatLogic.formatLastSeenAge(sensorHealthData[index].sensorLastSeenAt, now);
-    });
-}, 1000);
 
 async function login() {
     const username = document.getElementById("username").value.trim();

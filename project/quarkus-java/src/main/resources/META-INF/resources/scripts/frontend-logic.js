@@ -155,34 +155,6 @@
         return `Vor ${hours} h ${minutes % 60} min`;
     }
 
-    function healthSummary(sensors) {
-        const counts = {UNKNOWN: 0, ONLINE: 0, STALE: 0, OFFLINE: 0};
-        sensors.forEach(sensor => counts[normalizeHealthState(sensor.sensorHealthState)] += 1);
-        return {total: sensors.length, ...counts};
-    }
-
-    function createSensorHealthRow(documentRef, sensor, now = Date.now()) {
-        const state = normalizeHealthState(sensor.sensorHealthState);
-        const row = documentRef.createElement("article");
-        row.className = "sensor-health-row";
-        row.dataset.state = state;
-
-        const indicator = documentRef.createElement("span");
-        indicator.className = "sensor-health-indicator";
-        indicator.setAttribute("aria-hidden", "true");
-        const name = documentRef.createElement("strong");
-        name.className = "sensor-health-name";
-        name.textContent = String(sensor.name ?? `Sensor ${sensor.id}`);
-        const stateText = documentRef.createElement("span");
-        stateText.className = "sensor-health-state";
-        stateText.textContent = state;
-        const age = documentRef.createElement("p");
-        age.className = "sensor-health-age";
-        age.textContent = formatLastSeenAge(sensor.sensorLastSeenAt, now);
-        row.append(indicator, name, stateText, age);
-        return row;
-    }
-
     const api = {
         canonicalState,
         stateLabel,
@@ -197,9 +169,7 @@
         hourLabel,
         seatDataFingerprint,
         normalizeHealthState,
-        formatLastSeenAge,
-        healthSummary,
-        createSensorHealthRow
+        formatLastSeenAge
     };
     root.SmartSeatLogic = api;
     if (typeof module !== "undefined" && module.exports) module.exports = api;
