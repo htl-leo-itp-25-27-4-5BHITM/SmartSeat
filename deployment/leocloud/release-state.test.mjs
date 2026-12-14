@@ -74,7 +74,7 @@ test('serializes supervised and unattended triggers around the same rollout', as
     const unattended = release.promote(f.early.image);
     allowRollout();
     assert.equal((await supervised).outcome, 'verified');
-    assert.equal((await unattended).outcome, 'already deployed');
+    assert.deepEqual(await unattended, {outcome: 'already deployed', deployed: f.early});
     assert.deepEqual(f.calls, [f.early.image]);
 });
 

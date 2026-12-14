@@ -154,7 +154,7 @@ export function releaseController({store, approved, contains, rollout, smoke, no
         const releases = approved();
         const release = releases.find(record => record.image === image);
         if (!validRelease(release) || !(await contains('main', release.commit))) return {outcome: 'not approved'};
-        if (release.image === state.deployed.image) return {outcome: 'already deployed'};
+        if (release.image === state.deployed.image) return {outcome: 'already deployed', deployed: state.deployed};
         if (release.schema !== state.deployed.schema || !state.deployed.rehearsed) {
             return {outcome: 'compatible recovery checkpoint required'};
         }
