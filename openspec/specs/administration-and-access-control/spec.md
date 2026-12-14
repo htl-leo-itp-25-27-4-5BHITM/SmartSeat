@@ -116,6 +116,13 @@ Seat renaming SHALL be operable with a keyboard and SHALL preserve the open edit
 - **WHEN** an administrator opens the workspace
 - **THEN** the dashboard offers no `Daten Generator` card or control to generate synthetic history
 
+#### Scenario: Standard five-seat workspace at default zoom
+- **WHEN** five short seat names and their timelines are shown at 100% zoom in a 1366 by 768 or 1280 by 720 CSS pixel viewport
+- **THEN** the dashboard's bottom padding equals its side padding and both columns end at the same height
+- **AND** the header, five tiles, inactivity form and all timelines fit without page scrolling or clipping
+- **AND** the shorter tiles leave additional vertical space between the duration input, hint and save button
+- **AND** opening a rename editor keeps its controls visible within the tile
+
 ### Requirement: Administrative audit information
 The system SHALL record the time, authenticated administrator identity, target, and result of each state correction or configuration change.
 
@@ -151,7 +158,7 @@ The dashboard SHALL show each configured sensor's seat name, current textual sta
 - **THEN** every sensor's name, state, and available last-seen information remains readable and reachable
 
 ### Requirement: Daily availability panel
-The dashboard SHALL show a shared local time axis and one labeled horizontal timeline per seat. It SHALL offer seven selectable dates, show online percentage, offline and unknown duration, and distinguish ONLINE, STALE, OFFLINE and UNKNOWN with a legend and accessible text.
+The dashboard SHALL show a shared local time axis and one labeled horizontal timeline per seat without interval dropdowns. It SHALL offer seven selectable dates, show online percentage, offline and unknown duration, and distinguish ONLINE, STALE, OFFLINE and UNKNOWN with a legend and accessible text.
 
 #### Scenario: Inspect an interruption
 - **WHEN** an administrator opens the dashboard and selects an interval by pointer, keyboard or touch
@@ -175,6 +182,17 @@ The dashboard SHALL show a shared local time axis and one labeled horizontal tim
 - **WHEN** the live feed disconnects while a day is displayed
 - **THEN** the panel indicates the connection loss and identifies any retained live readings as outdated without marking sensors offline
 - **AND** a fresh snapshot restores current readings without changing the selected day
+
+#### Scenario: Inspect intervals directly
+- **WHEN** an administrator points to or taps a recorded segment, or focuses the timeline and navigates its intervals with the keyboard
+- **THEN** the dashboard displays the seat, state, local start, local end and duration on demand without shifting the layout
+- **AND** every recorded interval is keyboard reachable, including intervals too short to target precisely
+- **AND** future time offers no interval details
+
+#### Scenario: Refresh and dismiss interval details
+- **WHEN** a live refresh retains the selected interval on the same day
+- **THEN** the selection and timeline focus are preserved
+- **AND** changing day clears the prior details and Escape dismisses open details without moving focus away from the timeline
 
 ### Requirement: Protected availability history
 The server SHALL require an authenticated administrator session for every daily history read.

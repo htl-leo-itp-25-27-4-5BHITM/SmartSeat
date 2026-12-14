@@ -23,7 +23,7 @@ class HistoryAccessTest {
             given().cookie(AdminSessions.COOKIE,token).get(path+suffix).then().statusCode(400);
         }
         given().cookie(AdminSessions.COOKIE,token).queryParam("date",today.minusDays(6).toString())
-                .get(path).then().statusCode(200).header("Cache-Control",containsString("no-store"))
+                .get(path).then().statusCode(200).header("Cache-Control",allOf(containsString("private"), containsString("no-store")))
                 .body("zone",equalTo("Europe/Vienna")).body("seats[0].intervals[0].state",equalTo("UNKNOWN"));
     }
 }
