@@ -51,6 +51,73 @@ const availability = (() => {
         }
     }
 
+    function bindTimeline(track, name, segments, previous, restoreFocus) {
+        if (!segments.length) return;
+        const tip = element("span", "interval-tip");
+        tip.setAttribute("aria-hidden", "true");
+        tip.hidden = true;
+        track.append(tip);
+        track.tabIndex = 0;
+        track.setAttribute("role", "slider");
+        track.setAttribute("aria-label", name + " · Zeitabschnitt");
+        track.setAttribute("aria-valuemin", "1");
+        track.setAttribute("aria-valuemax", segments.length);
+        const saved = segments.findIndex(item => item.start === previous?.start);
+        let index = saved < 0 ? segments.length - 1 : saved;
+
+        function hide() {
+            tip.hidden = true;
+            track.dataset.open = "false";
+        }
+        function select(next, show = true) {
+            index = next;
+            const item = segments[index];
+            track.dataset.start = item.start;
+            track.setAttribute("aria-valuenow", index + 1);
+            track.setAttribute("aria-valuetext", item.text);
+            tip.textContent = name + " · " + item.text;
+            if (!show) return hide();
+            tip.hidden = false;
+            track.dataset.open = "true";
+            const center = item.bar.offsetLeft + item.bar.offsetWidth / 2;
+            tip.style.left = Math.max(0, Math.min(center - tip.offsetWidth / 2,
+                track.clientWidth - tip.offsetWidth)) + "px";
+            tip.classList.toggle("below", track.getBoundingClientRect().top < tip.offsetHeight + 10);
+        }
+
+        if (restoreFocus) track.focus({preventScroll:true});
+        select(index, saved >= 0 && previous.open === "true");
+        track.onfocus = () => select(index);
+        track.onblur = hide;
+        track.onpointerleave = event => {
+            if (event.pointerType === "mouse") hide();
+        };
+        track.onpointermove = event => {
+            if (event.target === track) hide();
+        };
+        track.onclick = event => {
+            if (event.target === track) hide();
+        };
+        track.onkeydown = event => {
+            if (event.key === "Escape") return hide();
+            const positions = {
+                ArrowLeft: index - 1, ArrowDown: index - 1,
+                ArrowRight: index + 1, ArrowUp: index + 1,
+                Home: 0, End: segments.length - 1, Enter: index, " ": index
+            };
+            if (!Object.hasOwn(positions, event.key)) return;
+            event.preventDefault();
+            select(Math.max(0, Math.min(segments.length - 1, positions[event.key])));
+        };
+        segments.forEach(({bar}, i) => {
+            bar.onpointerenter = () => select(i);
+            bar.onclick = () => {
+                track.focus({preventScroll:true});
+                select(i);
+            };
+        });
+    }
+
     function render(data) {
         readings.clear();
         const history = new Map(data?.seats.map(seat => [seat.id, seat]));
@@ -59,7 +126,7 @@ const availability = (() => {
         const length = data && new Date(data.nextMidnight) - new Date(data.start);
         const format = data && new Intl.DateTimeFormat("de-AT", {timeZone:data.zone, hour:"2-digit",
             minute:"2-digit", second:"2-digit", hourCycle:"h23", timeZoneName:"shortOffset"});
-        const previous = new Map([...rows.querySelectorAll("select")].map(s => [s.id, s.value]));
+        const previous = new Map([...rows.querySelectorAll(".history-track")].map(s => [s.id, s.dataset]));
         const focused = rows.contains(document.activeElement) && document.activeElement.id;
         rows.replaceChildren();
         if (catalog.size && data) {
@@ -85,9 +152,8 @@ const availability = (() => {
             if (!seat) continue;
             const totals = element("div", "history-totals");
             const track = element("div", "history-track");
-            const details = element("select", "history-detail");
-            details.id = "interval-" + seat.id;
-            details.setAttribute("aria-label", name + " · Zeitabschnitt");
+            track.id = "interval-" + seat.id;
+            const segments = [];
             let known = 0, online = 0, offline = 0, unknown = 0;
             for (const interval of seat.intervals) {
                 const from = +new Date(interval.start), to = +new Date(interval.end);
@@ -101,19 +167,18 @@ const availability = (() => {
                 bar.style.width = 100 * elapsed / length + "%";
                 const prefix = labels[interval.state] + " · " + format.format(from) + " – ";
                 const describe = end => prefix + format.format(end) + " · " + duration(end - from);
-                const description = describe(to);
-                const option = new Option(description, String(from));
-                details.add(option);
-                bar.title = name + " · " + description;
-                bar.onclick = () => { details.value = option.value; details.onchange(); details.focus({preventScroll:true}); };
+                const segment = {bar, start: String(from), text: describe(to)};
+                segments.push(segment);
                 track.append(bar);
                 if (interval === seat.intervals.at(-1)) {
                     ticks.push(now => {
                         const extra = Math.max(0, now - to);
                         bar.style.width = 100 * (elapsed + extra) / length + "%";
-                        option.text = describe(to + extra);
-                        bar.title = name + " · " + option.text;
-                        if (option.selected) details.onchange();
+                        segment.text = describe(to + extra);
+                        if (track.dataset.start === segment.start) {
+                            track.setAttribute("aria-valuetext", segment.text);
+                            track.lastElementChild.textContent = name + " · " + segment.text;
+                        }
                         updateTotals(extra, interval.state);
                     });
                 }
@@ -128,15 +193,10 @@ const availability = (() => {
                     duration(unknown + (state === "UNKNOWN" ? extra : 0)) + " unbekannt";
             }
             updateTotals(0);
-            details.value = previous.get(details.id) ?? "";
-            if (details.selectedIndex < 0) details.selectedIndex = details.length - 1;
-            const description = element("output", "history-description");
-            details.onchange = () => { description.textContent = details.selectedOptions[0]?.text ?? ""; };
-            details.onchange();
-            row.append(totals, track, details, description);
+            row.append(totals, track);
+            bindTimeline(track, name, segments, previous.get(track.id), focused === track.id);
         }
         updateReadings();
-        if (focused) document.getElementById(focused)?.focus({preventScroll:true});
     }
 
     async function load(date) {

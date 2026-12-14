@@ -158,8 +158,9 @@ function availabilityPanel() {
         setAttribute(key, value) { this[key] = value; }
         contains() { return false; }
         querySelectorAll() { return []; }
-        add(option) { this.append(option); }
-        get selectedOptions() { return this.children; }
+        focus() { this.onfocus(); }
+        classList = {toggle() {}};
+        getBoundingClientRect() { return {top: 100}; }
     }
     const requests = [];
     const timers = [];
@@ -168,7 +169,6 @@ function availabilityPanel() {
     const panel = require("node:vm").runInNewContext(source + "\navailability", {
         SmartSeatLogic: require("../../main/resources/META-INF/resources/scripts/frontend-logic.js"),
         document: {createElement: () => new Element(), getElementById: id => elements[id] ??= new Element()},
-        Option: class { constructor(text) { this.text = text; } },
         setInterval() {}, setTimeout(fn) { timers.push(fn); }, clearTimeout() {}, AbortSignal,
         fetch: url => new Promise(resolve => requests.push((seats, ok = true) => resolve({
             ok, json: () => ({date: url.split("=")[1], zone: "UTC", asOf: new Date().toISOString(),
@@ -212,14 +212,16 @@ test("live states and ages update in place without heartbeat requests", async ()
     const sensors = ["ONLINE", "STALE", "OFFLINE", "UNKNOWN"].map((sensorHealthState, i) =>
         ({id: i + 1, name: "Seat " + i, sensorHealthState}));
     panel.snapshot(sensors);
-    const select = rows()[0].children[3];
+    const track = rows()[0].children[2];
+    assert.equal(track.role, "slider");
+    assert.equal(rows()[0].children.length, 3);
     for (const [i, sensor] of sensors.entries()) {
         assert.equal(rows()[i].children[0].children[1].textContent,
             "Jetzt · " + sensor.sensorHealthState + " · Noch keine Meldung empfangen");
     }
     panel.snapshot(sensors.map(s => ({...s, sensorLastSeenAt: new Date().toISOString()})));
     assert.match(rows()[0].children[0].children[1].textContent, /Vor 0 s/);
-    assert.equal(rows()[0].children[3], select);
+    assert.equal(rows()[0].children[2], track);
     assert.equal(timers.length, 0);
     assert.equal(requests.length, 1);
 });
@@ -249,4 +251,29 @@ test("past days survive recovery, late replies and failed history reads", async 
     requests[3](records);
     await settle();
     assert.match(rows()[1].children[1].textContent, /^0 %/);
+});
+
+test("timeline exposes short intervals by pointer, keyboard and touch without a dropdown", async () => {
+    const {requests, rows, elements} = availabilityPanel();
+    requests[0]([{id: 1, name: "Koje 1", intervals: [
+        {start: 0, end: 1000, state: "STALE"}, {start: 1000, end: 50000, state: "ONLINE"}
+    ]}]);
+    await settle();
+    const track = rows()[0].children[2];
+    const [first, last, tip] = track.children;
+    assert.equal(tip.hidden, true);
+    track.focus();
+    track.onkeydown({key: "ArrowLeft", preventDefault() {}});
+    assert.match(track["aria-valuetext"], /Verzögert.*00:00:01/);
+    assert.match(tip.textContent, /Koje 1/);
+    track.onkeydown({key:"Escape"});
+    assert.equal(tip.hidden, true);
+    last.onpointerenter();
+    assert.match(tip.textContent, /Online/);
+    first.onclick();
+    assert.equal(track["aria-valuenow"], 1);
+    track.onclick({target: track});
+    assert.equal(tip.hidden, true);
+    elements["history-days"].children[1].onclick();
+    assert.equal(elements["history-rows"].children.length, 0);
 });

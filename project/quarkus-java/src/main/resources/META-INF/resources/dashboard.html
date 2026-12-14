@@ -4,29 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smart Seat Dashboard</title>
-    <script>
-        let timestamp = new Date().getTime();
-        let link = document.createElement('link');
-        link.rel = 'stylesheet';
-        let favicon = document.createElement('link');
-        favicon.rel = 'icon';
-        favicon.type = 'image/png';
-
-        link.href = './styles/dashboard.css' + `?${timestamp}`;
-        favicon.href = './assets/img/favicon.ico?' + timestamp;
-
-        document.head.appendChild(link);
-        document.head.appendChild(favicon);
-
-        document.addEventListener('DOMContentLoaded', () => {
-            for (const filename of ['frontend-logic.js', 'availability.js', 'dashboard.js']) {
-                const script = document.createElement('script');
-                script.async = false;
-                script.src = `./scripts/${filename}?${timestamp}`;
-                document.head.appendChild(script);
-            }
-        });
-    </script>
+    <link rel="icon" href="./assets/img/favicon.ico">
+    <link rel="stylesheet" href="./styles/dashboard.css?v=@asset.revision@">
+    <script defer src="./scripts/frontend-logic.js?v=@asset.revision@"></script>
+    <script defer src="./scripts/availability.js?v=@asset.revision@"></script>
+    <script defer src="./scripts/dashboard.js?v=@asset.revision@"></script>
 </head>
 <body>
 
