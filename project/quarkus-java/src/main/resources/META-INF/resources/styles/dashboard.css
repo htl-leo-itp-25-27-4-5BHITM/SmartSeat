@@ -13,14 +13,15 @@ button, input { font: inherit; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 4px solid #ffe66d; outline-offset: 3px; }
 
-#nav { min-height: 5.5rem; padding: 1rem clamp(1rem, 3vw, 2rem); display: flex; align-items: center; }
+#app { --nav-height: 5.5rem; }
+#nav { min-height: var(--nav-height); padding: 1rem clamp(1rem, 3vw, 2rem); display: flex; align-items: center; }
 #nav-left { display: flex; align-items: center; gap: 0.75rem; }
 #nav-left h1 { margin: 0; }
 #nav img { width: 2.5rem; aspect-ratio: 1; }
 
 #dashboard {
     width: min(100%, 100rem);
-    min-height: calc(100dvh - 5.5rem);
+    min-height: calc(100dvh - var(--nav-height));
     margin: 0 auto;
     padding: 0 clamp(1rem, 3vw, 2rem) 1rem;
     display: grid;
@@ -217,6 +218,43 @@ button:disabled { cursor: not-allowed; opacity: 0.65; background: #8d96b4; }
     background: #203540;
 }
 #changed-info h2 { margin: 0; font-size: 1.1rem; }
+
+/* Keep the five-seat dashboard in view while allowing larger catalogs to grow. */
+@media (min-width: 681px) and (max-height: 60rem) {
+    #app { --nav-height: clamp(3.25rem, 8dvh, 4.5rem); }
+    #nav { padding-block: 0; }
+    #nav h1 { font-size: 1.6rem; }
+    #dashboard { row-gap: .6rem; padding-bottom: .5rem; }
+    .dashboard-column > section { padding-block: .6rem; gap: .35rem; }
+    .history-axis { height: 1.15rem; }
+    .history-row { padding-block: .2rem; }
+    .history-track { height: clamp(.65rem, 1.8dvh, 1rem); margin-block: .2rem; }
+    .history-detail { min-height: 1.5rem; }
+    @container (min-width: 22rem) {
+        .history-description { display: none; }
+    }
+}
+
+@media (min-width: 681px) and (max-height: 43rem),
+       (min-width: 681px) and (max-width: 900px) and (max-height: 51rem) {
+    .dashboard-column > section { padding-block: .4rem; gap: .25rem; }
+    .seat-list { gap: .5rem; }
+    .seat, .seat-editor { min-height: 4rem; }
+    #duration, #duration-button { padding-block: .4rem; }
+    #duration-hint { margin: 0; }
+    .history-row { padding-block: .125rem; }
+    .history-heading, .history-totals { line-height: 1.25; row-gap: 0; }
+    .history-track { margin-block: .125rem; }
+}
+
+@media (min-width: 900px) and (max-height: 37rem) {
+    #app { --nav-height: 2.75rem; }
+    #nav img { width: 2rem; }
+    #nav h1 { font-size: 1.35rem; }
+    #section3 { gap: .125rem; }
+    .history-row { padding-block: 0; }
+    .history-track { height: .55rem; }
+}
 
 @media (max-width: 680px) {
     #dashboard { min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 1rem; }
