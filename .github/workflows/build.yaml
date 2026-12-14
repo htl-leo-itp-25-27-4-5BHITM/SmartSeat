@@ -271,8 +271,9 @@ jobs:
         run: node .github/scripts/validation-plan.mjs gate
   Publish:
     name: Publish verified SmartSeat image
+    # Required validates intentional skips. Avoid the implicit success() across all ancestors.
     if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() &&
       needs.Select.result == 'success' && needs.Required.result == 'success' &&
       needs.Production-container.result == 'success' && fromJSON(needs.Select.outputs.plan).Publish
     needs: [Select, Required, Production-container]
@@ -331,7 +332,9 @@ jobs:
           if-no-files-found: error
   Deploy:
     name: LeoCloud production release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SMARTSEAT_RELEASE_ORIGIN != ''
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && !cancelled() &&
+      needs.Publish.result == 'success' && vars.SMARTSEAT_RELEASE_ORIGIN != ''
     needs: Publish
     runs-on: ubuntu-latest
     timeout-minutes: 22
