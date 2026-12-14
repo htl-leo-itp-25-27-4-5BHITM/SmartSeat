@@ -1,4 +1,5 @@
 function showDashboard() {
+    availability.start();
     document.getElementById("login-screen").style.display = "none";
     document.getElementById("app").style.display = "block";
 }
@@ -175,55 +176,16 @@ async function updateDuration() {
     }
 }
 
-async function getAverageWaitingTimesBySeat() {
-    try {
-        const res = await fetch('/api/dashboard/histories');
-
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-        }
-
-        return await res.json();
-
-    } catch (err) {
-        console.error('Failed to load histories:', err);
-        return [];
-    }
-}
-
-
 const protocol = window.location.protocol === "https:" ? "wss" : "ws";
 let sensorHealthData = [];
 let seatSocket;
 let seatReconnectTimer;
-let seatAnalyticsFingerprint = null;
-let leaderboardRequest = 0;
-
-function refreshLeaderboard() {
-    const request = ++leaderboardRequest;
-    getAverageWaitingTimesBySeat().then(data => {
-        if (request !== leaderboardRequest) return;
-        data.sort((a, b) => a.average - b.average);
-        const leaderboard = document.getElementById("leaderboard-list");
-        leaderboard.replaceChildren(...data.map(item => {
-            const seconds = Math.round(item.average);
-            const time = seconds >= 60 ? `${Math.floor(seconds / 60)} Min ${seconds % 60} Sek` : `${seconds} Sekunden`;
-            const entry = document.createElement("li");
-            entry.textContent = `${item.name} – ${time}`;
-            return entry;
-        }));
-    });
-}
-
 function applySeatSnapshot(snapshot) {
     const seats = Array.isArray(snapshot) ? snapshot : [snapshot];
-    const nextFingerprint = SmartSeatLogic.seatDataFingerprint(seats);
-    const seatDataChanged = nextFingerprint !== seatAnalyticsFingerprint;
-    seatAnalyticsFingerprint = nextFingerprint;
+    availability.snapshot(seats);
     sensorHealthData = seats;
     renderSeats(seats);
     renderSensorHealth();
-    if (seatDataChanged) refreshLeaderboard();
 }
 
 function renderSensorHealth(now = Date.now()) {
@@ -238,6 +200,7 @@ function renderSensorHealth(now = Date.now()) {
 }
 
 function setHealthConnection(connected) {
+    availability.connection(connected);
     const status = document.getElementById("sensor-health-connection");
     if (!status) return;
     status.dataset.connected = String(connected);

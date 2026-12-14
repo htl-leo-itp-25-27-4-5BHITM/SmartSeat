@@ -175,3 +175,29 @@ occupancy only and returns an empty array when the date has no data.
 
 The public chart refreshes its live data on meaningful seat WebSocket changes
 and advances elapsed active utilization in the browser every five seconds.
+
+## Sensor availability history
+
+Apply V5 after V4 with the migration role before starting the validating backend.
+Use db/roles.sql with the existing migration and runtime role names to reconcile
+ownership, DML and sequence grants. Deploy the API and dashboard together.
+Use one recording backend instance. No firmware or MQTT payload changes are needed.
+
+Existing dashboard accounts are administrators. Set SMARTSEAT_ADMIN_USERS to
+a comma-separated list to restrict history to selected usernames. Use
+SMARTSEAT_SECURE_COOKIE=true behind a TLS terminating proxy. The HttpOnly
+session expires after eight hours or on process restart.
+
+The dashboard offers today and six previous dates in smartseat.time-zone.
+The backend clips and deletes old intervals on startup and on the first
+evaluation of a new local day. Midnight boundaries account for clock changes.
+The first rollout has no backfill. Missing evidence, compatibility-only status
+and downtime appear as unknown. An abrupt shutdown can lose up to one ten-second
+checkpoint period of coverage under normal scheduling. Online percentage uses
+online, stale and offline time as its denominator. Unknown time is excluded.
+
+For rollback restore backend and dashboard together, keep both V5 tables and
+stop the writer. Close any open rows at the last confirmed checkpoint or their
+start, whichever is later. Until recording resumes, schedule daily deletion of
+rows ending by the oldest retained midnight and advance remaining older starts
+to that midnight in a single transaction using the configured time zone.

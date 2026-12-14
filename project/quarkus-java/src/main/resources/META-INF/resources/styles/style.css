@@ -132,7 +132,7 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .unplaced-seat[aria-pressed="true"] { box-shadow: 0 0 0 3px #8de5ff; }
 .map-empty { position: absolute; inset: 0; display: grid; place-items: center; color: #203540; }
-.seat-details { margin-top: 1.25rem; overflow-wrap: anywhere; }
+.seat-details { margin-bottom: 1.25rem; overflow-wrap: anywhere; }
 .seat-details h2 { margin-bottom: 0.5rem; }
 .seat-details p:last-child { margin-bottom: 0; }
 

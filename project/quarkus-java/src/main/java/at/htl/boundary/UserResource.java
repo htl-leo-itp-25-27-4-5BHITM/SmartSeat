@@ -11,6 +11,9 @@ import jakarta.ws.rs.core.Response;
 @Path("/user")
 public class UserResource {
 
+    @Inject AdminSessions sessions;
+    @jakarta.ws.rs.core.Context jakarta.ws.rs.core.SecurityContext security;
+
     @Inject
     UserRepository repository;
 
@@ -33,6 +36,6 @@ public class UserResource {
             return Response.status(401).build();
         }
 
-        return Response.ok().build();
+        return Response.ok().cookie(sessions.issue(user.getUsername(), security.isSecure())).build();
     }
 }

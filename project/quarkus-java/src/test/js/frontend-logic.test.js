@@ -161,7 +161,8 @@ test("dashboard uses one socket, gates analytics, and exposes a narrow viewport 
     assert.equal((dashboard.match(/new WebSocket\(/g) || []).length, 1);
     assert.match(dashboard, /\/ws\/seats/);
     assert.doesNotMatch(dashboard, /\/ws\/sensor-health/);
-    assert.match(dashboard, /if \(seatDataChanged\) refreshLeaderboard\(\)/);
+    assert.match(dashboard, /availability\.snapshot\(seats\)/);
+    assert.doesNotMatch(dashboard, /leaderboard|dashboard\/histories/i);
     const closeHandler = dashboard.slice(
         dashboard.indexOf("seatSocket.onclose"),
         dashboard.indexOf("};", dashboard.indexOf("seatSocket.onclose")) + 2

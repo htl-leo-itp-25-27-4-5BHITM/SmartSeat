@@ -9,7 +9,29 @@ permissions:
   contents: read
 
 jobs:
+  Select:
+    name: Select affected checks
+    runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.select.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test validation selection and gate
+        run: node --test .github/scripts/validation-plan.test.mjs
+      - name: Select affected jobs and release inputs
+        id: select
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/validation-plan.mjs select
   Backend:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan).Backend
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
@@ -25,7 +47,22 @@ jobs:
       - name: Test and build backend
         run: mvn -B verify --file pom.xml
         working-directory: project/quarkus-java
-  Frontend-and-OpenSpec:
+  Dashboard:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan).Dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test dashboard logic
+        run: node --test project/quarkus-java/src/test/js/frontend-logic.test.js
+  OpenSpec:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan).OpenSpec
     runs-on: ubuntu-latest
     env:
       OPENSPEC_TELEMETRY: '0'
@@ -36,11 +73,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Test dashboard logic
-        run: node --test project/quarkus-java/src/test/js/frontend-logic.test.js
       - name: Validate OpenSpec changes and specifications
         run: npx --yes --package=@fission-ai/openspec@1.13.1 -- openspec validate --all --strict --no-interactive
   Firmware-controller-tests:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan)['Firmware-controller-tests']
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
@@ -54,28 +91,16 @@ jobs:
       - name: Test connection recovery and publication
         run: ctest --test-dir project/C_Pi_Movement/C_PI/build-host --output-on-failure
   Firmware-SDK-build:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan)['Firmware-SDK-build']
     runs-on: ubuntu-24.04
     env:
       PICO_SDK_PATH: ${{ github.workspace }}/.ci-pico-sdk
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Check firmware inputs
-        id: inputs
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            BEFORE="$(git rev-parse HEAD^1)"
-          fi
-          if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null ||
-              ! git diff --quiet "$BEFORE" HEAD -- project/C_Pi_Movement .github/workflows/build.yaml; then
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
       - name: Check out Pico SDK 2.2.0
-        if: steps.inputs.outputs.changed == 'true'
         uses: actions/checkout@v5
         with:
           repository: raspberrypi/pico-sdk
@@ -84,7 +109,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Install Arm GNU Toolchain 14.2.Rel1
-        if: steps.inputs.outputs.changed == 'true'
         working-directory: ${{ runner.temp }}
         run: |
           archive=arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi.tar.xz
@@ -95,7 +119,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libusb-1.0-0-dev ninja-build
       - name: Compile Pico 2 W firmware
-        if: steps.inputs.outputs.changed == 'true'
         env:
           PICO_TOOLCHAIN_PATH: ${{ runner.temp }}/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi
         working-directory: project/C_Pi_Movement/C_PI
@@ -105,6 +128,8 @@ jobs:
           cmake --build build --parallel
           test -s build/C_PI.uf2
   Simulator-unit-and-package:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan)['Simulator-unit-and-package']
     strategy:
       fail-fast: false
       matrix:
@@ -132,6 +157,8 @@ jobs:
           java -jar target/pico-terminal-simulator.jar --help
         working-directory: project/pico-terminal-simulator
   Simulator-broker-integration:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan)['Simulator-broker-integration']
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
@@ -148,6 +175,8 @@ jobs:
         run: sh ./scripts/run-broker-it.sh
         working-directory: project/pico-terminal-simulator
   Production-container:
+    needs: Select
+    if: needs.Select.result == 'success' && fromJSON(needs.Select.outputs.plan)['Production-container']
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -208,7 +237,7 @@ jobs:
           bash deployment/leocloud/rehearse-restore.sh "$archive" "$key" \
             "$(docker image inspect --format '{{.Id}}' smartseat:candidate)" smartseat:migrator smartseat:legacy-fallback
       - name: Save the validated image and identity
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: fromJSON(needs.Select.outputs.plan).Publish
         working-directory: ${{ runner.temp }}
         run: |
           for name in candidate migrator executor legacy-fallback; do
@@ -216,7 +245,7 @@ jobs:
           done
           docker image save -o candidate.tar smartseat:candidate smartseat:migrator smartseat:executor smartseat:legacy-fallback
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: fromJSON(needs.Select.outputs.plan).Publish
         with:
           name: smartseat-tested-image
           path: |
@@ -228,16 +257,25 @@ jobs:
     name: SmartSeat required checks
     runs-on: ubuntu-latest
     if: always()
-    needs: [Backend, Frontend-and-OpenSpec, Firmware-controller-tests, Firmware-SDK-build, Simulator-unit-and-package, Simulator-broker-integration, Production-container]
+    needs: [Select, Backend, Dashboard, OpenSpec, Firmware-controller-tests, Firmware-SDK-build, Simulator-unit-and-package, Simulator-broker-integration, Production-container]
     steps:
-      - name: Require every validation job to succeed
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Require success for every selected validation job
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq -e 'all(.[]; . == "success")' <<< "$RESULTS"
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node .github/scripts/validation-plan.mjs gate
   Publish:
     name: Publish verified SmartSeat image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: Required
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.Select.result == 'success' && needs.Required.result == 'success' &&
+      needs.Production-container.result == 'success' && fromJSON(needs.Select.outputs.plan).Publish
+    needs: [Select, Required, Production-container]
     runs-on: ubuntu-latest
     permissions:
       contents: read

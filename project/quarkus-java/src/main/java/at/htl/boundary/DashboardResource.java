@@ -19,6 +19,17 @@ import java.util.List;
 @Path("dashboard")
 public class DashboardResource {
 
+    @Inject AdminSessions sessions;
+    @Inject at.htl.repository.AvailabilityHistory availability;
+
+    @GET
+    @Path("sensor-history")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response sensorHistory(@CookieParam(AdminSessions.COOKIE) String token, @QueryParam("date") String date) {
+        sessions.requireAdmin(token);
+        return Response.ok(availability.query(date)).header("Cache-Control", "private, no-store").build();
+    }
+
     @Inject
     SeatRepository seatRepository;
 
