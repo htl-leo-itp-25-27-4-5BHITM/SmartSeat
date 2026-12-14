@@ -24,16 +24,11 @@
             </section>
         </div>
         <div class="dashboard-column">
-            <section id="sensor-health" aria-labelledby="sensor-health-title">
-                <div class="sensor-health-heading">
-                    <h2 class="panel-title" id="sensor-health-title">Sensorstatus</h2>
-                    <span id="sensor-health-connection" role="status" data-connected="true">Dashboard-Verbindung aktiv</span>
-                </div>
-                <p id="sensor-health-summary">30 online, 0 verzögert, 0 nicht erreichbar, 0 unbekannt (30 gesamt)</p>
-                <div id="sensor-health-list" class="sensor-health-list panel-list"></div>
-            </section>
             <section id="section3" aria-labelledby="availability-title">
-                <h2 class="panel-title" id="availability-title">Sensorverfügbarkeit</h2>
+                <div class="availability-heading">
+                    <h2 class="panel-title" id="availability-title">Sensorverfügbarkeit</h2>
+                    <span id="sensor-health-connection" role="status">Verbindung wird hergestellt …</span>
+                </div>
                 <div id="history-days" role="group" aria-label="Tag auswählen"></div>
                 <div class="history-legend">
                     <span data-state="ONLINE">Online</span><span data-state="STALE">Verzögert</span>
@@ -49,11 +44,12 @@
 <script src="/scripts/availability.js"></script>
 <script src="/scripts/frontend-logic.js"></script>
 <script>
+    document.getElementById("sensor-health-connection").textContent = "Dashboard-Verbindung aktiv";
     const seats = document.getElementById("seat-list");
     const rows = [];
-    const sensors = document.getElementById("sensor-health-list");
+    const sensors = [];
     for (let index = 1; index <= 30; index += 1) {
-        const name = `Testplatz ${index}`;
+        const name = index === 30 ? "Testplatz mit besonders langem Namen am Fenster" : `Testplatz ${index}`;
         const row = document.createElement("div");
         const button = document.createElement("button");
         button.type = "button";
@@ -68,10 +64,11 @@
 
         rows.push({id:index, name, intervals:[{state:"ONLINE", start:0, end:43200000}]});
 
-        sensors.append(SmartSeatLogic.createSensorHealthRow(document, {
+        sensors.push({
             id: index, name, sensorHealthState: "ONLINE", sensorLastSeenAt: new Date().toISOString()
-        }));
+        });
     }
+    availability.snapshot(sensors);
     availability.render({date:"1970-01-01", start:0, nextMidnight:86400000, zone:"UTC", seats:rows});
 </script>
 </body>

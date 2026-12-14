@@ -9,8 +9,6 @@ const {
     formatElapsed,
     formatLastSeenAge,
     groupSeatsByFloor,
-    healthSummary,
-    createSensorHealthRow,
     seatDataFingerprint
 } = require("../../main/resources/META-INF/resources/scripts/frontend-logic.js");
 
@@ -103,42 +101,11 @@ test("calculates elapsed time from the absolute instant without a timezone offse
     assert.equal(formatElapsed(start, Date.parse("2026-10-02T09:59:59Z")), "0 s");
 });
 
-test("summarizes all sensor states and reflects recovery", () => {
-    const sensors = [
-        {sensorHealthState: "UNKNOWN"}, {sensorHealthState: "ONLINE"},
-        {sensorHealthState: "STALE"}, {sensorHealthState: "OFFLINE"}
-    ];
-    assert.deepEqual(healthSummary(sensors), {
-        total: 4, UNKNOWN: 1, ONLINE: 1, STALE: 1, OFFLINE: 1
-    });
-    sensors[3].sensorHealthState = "ONLINE";
-    assert.deepEqual(healthSummary(sensors), {
-        total: 4, UNKNOWN: 1, ONLINE: 2, STALE: 1, OFFLINE: 0
-    });
-});
-
 test("formats nullable and absolute sensor last-seen instants", () => {
     assert.equal(formatLastSeenAge(null), "Noch keine Meldung empfangen");
     assert.equal(formatLastSeenAge("invalid"), "Zeitpunkt nicht verfügbar");
     assert.equal(formatLastSeenAge("2026-11-23T10:00:00Z", Date.parse("2026-11-23T10:00:42Z")), "Vor 42 s");
     assert.equal(formatLastSeenAge("2026-11-23T10:00:00Z", Date.parse("2026-11-23T11:02:00Z")), "Vor 1 h 2 min");
-});
-
-test("renders names through textContent and keeps a textual non-color state", () => {
-    class Element {
-        constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.textContent = ""; }
-        setAttribute(name, value) { this.attributes[name] = value; }
-        append(...children) { this.children.push(...children); }
-    }
-    const documentRef = {createElement: tag => new Element(tag)};
-    const row = createSensorHealthRow(documentRef, {
-        id: 1, name: "<img src=x onerror=alert(1)>",
-        sensorHealthState: "OFFLINE", sensorLastSeenAt: null
-    });
-    assert.equal(row.dataset.state, "OFFLINE");
-    assert.equal(row.children[1].textContent, "<img src=x onerror=alert(1)>");
-    assert.equal(row.children[2].textContent, "OFFLINE");
-    assert.equal(row.children[3].textContent, "Noch keine Meldung empfangen");
 });
 
 test("health-only snapshots keep the seat analytics fingerprint stable", () => {
@@ -172,8 +139,114 @@ test("dashboard uses one socket, gates analytics, and exposes a narrow viewport 
 
     const html = fs.readFileSync(path.join(resources, "dashboard.html"), "utf8");
     const css = fs.readFileSync(path.join(resources, "styles/dashboard.css"), "utf8");
-    assert.match(html, /id="sensor-health"/);
-    assert.match(html, /id="sensor-health-list"/);
+    assert.doesNotMatch(html, /id="sensor-health(?:-list|-summary)?"|Sensorstatus/);
+    assert.equal(html.match(/id="history-rows"/g).length, 1);
+    assert.match(html, /id="section3"[^]*id="sensor-health-connection"/);
+    assert.match(dashboard, /Dashboard-Verbindung aktiv.*Dashboard-Verbindung unterbrochen/);
     assert.match(css, /@media \(max-width: 680px\)/);
     assert.doesNotMatch(css, /\boverflow(?:-[xy])?\s*:\s*(?:auto|scroll|hidden|clip)\b/);
+});
+
+function availabilityPanel() {
+    const elements = {};
+    class Element {
+        children = [];
+        dataset = {};
+        style = {};
+        append(...nodes) { this.children.push(...nodes); }
+        replaceChildren(...nodes) { this.children = nodes; }
+        setAttribute(key, value) { this[key] = value; }
+        contains() { return false; }
+        querySelectorAll() { return []; }
+        add(option) { this.append(option); }
+        get selectedOptions() { return this.children; }
+    }
+    const requests = [];
+    const timers = [];
+    const source = fs.readFileSync(path.resolve(__dirname,
+        "../../main/resources/META-INF/resources/scripts/availability.js"), "utf8");
+    const panel = require("node:vm").runInNewContext(source + "\navailability", {
+        SmartSeatLogic: require("../../main/resources/META-INF/resources/scripts/frontend-logic.js"),
+        document: {createElement: () => new Element(), getElementById: id => elements[id] ??= new Element()},
+        Option: class { constructor(text) { this.text = text; } },
+        setInterval() {}, setTimeout(fn) { timers.push(fn); }, clearTimeout() {}, AbortSignal,
+        fetch: url => new Promise(resolve => requests.push((seats, ok = true) => resolve({
+            ok, json: () => ({date: url.split("=")[1], zone: "UTC", asOf: new Date().toISOString(),
+                start: 0, nextMidnight: 86400000, seats})
+        })))
+    });
+    const rows = () => elements["history-rows"].children.filter(row => row.className === "history-row");
+    panel.start();
+    return {panel, rows, elements, requests, timers};
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const records = [1, 2].map(id => ({id, name: "Seat " + id,
+    intervals: [{start: 0, end: 10000, state: id === 1 ? "ONLINE" : "OFFLINE"}]}));
+const snapshot = [{id: 2, name: "B", sensorHealthState: "STALE"},
+    {id: 1, name: "<img>", sensorHealthState: "ONLINE"}];
+
+for (const liveFirst of [true, false]) {
+    test("joins availability by ID, live first = " + liveFirst, async () => {
+        const {panel, requests, rows, elements} = availabilityPanel();
+        if (liveFirst) panel.snapshot(snapshot);
+        requests[0](records);
+        await settle();
+        if (!liveFirst) panel.snapshot(snapshot);
+        assert.equal(rows().length, 2);
+        assert.equal(rows()[0].children[0].children[0].textContent, "<img>");
+        assert.match(rows()[0].children[1].textContent, /^100 %/);
+        assert.match(rows()[1].children[1].textContent, /^0 %/);
+        panel.snapshot([{...snapshot[0], name: "Renamed"}]);
+        assert.equal(rows().length, 1);
+        assert.equal(rows()[0].children[0].children[0].textContent, "Renamed");
+        panel.snapshot([]);
+        assert.equal(elements["history-rows"].children[0].textContent, "Keine Sensoren eingerichtet.");
+    });
+}
+
+test("live states and ages update in place without heartbeat requests", async () => {
+    const {panel, requests, timers, rows} = availabilityPanel();
+    requests[0](records);
+    await settle();
+    const sensors = ["ONLINE", "STALE", "OFFLINE", "UNKNOWN"].map((sensorHealthState, i) =>
+        ({id: i + 1, name: "Seat " + i, sensorHealthState}));
+    panel.snapshot(sensors);
+    const select = rows()[0].children[3];
+    for (const [i, sensor] of sensors.entries()) {
+        assert.equal(rows()[i].children[0].children[1].textContent,
+            "Jetzt · " + sensor.sensorHealthState + " · Noch keine Meldung empfangen");
+    }
+    panel.snapshot(sensors.map(s => ({...s, sensorLastSeenAt: new Date().toISOString()})));
+    assert.match(rows()[0].children[0].children[1].textContent, /Vor 0 s/);
+    assert.equal(rows()[0].children[3], select);
+    assert.equal(timers.length, 0);
+    assert.equal(requests.length, 1);
+});
+
+test("past days survive recovery, late replies and failed history reads", async () => {
+    const {panel, elements, rows, requests} = availabilityPanel();
+    panel.snapshot(snapshot);
+    const days = elements["history-days"].children;
+    assert.equal(days.length, 7);
+    days[1].onclick();
+    requests[1](records);
+    await settle();
+    requests[0]([]);
+    await settle();
+    panel.connection(false);
+    assert.match(rows()[1].children[0].children[1].textContent, /Veraltet/);
+    panel.connection(true);
+    panel.snapshot([{...snapshot[0], sensorHealthState:"ONLINE"}, snapshot[1]]);
+    assert.match(rows()[1].children[0].children[1].textContent, /Jetzt · ONLINE/);
+    assert.match(rows()[1].children[1].textContent, /^0 %/);
+    assert.equal(days[1]["aria-pressed"], "true");
+    requests[2]([], false);
+    await settle();
+    assert.equal(elements["history-retry"].hidden, false);
+    assert.equal(rows()[1].children.length, 1);
+    elements["history-retry"].onclick();
+    requests[3](records);
+    await settle();
+    assert.match(rows()[1].children[1].textContent, /^0 %/);
 });
