@@ -20,7 +20,7 @@ current="$root/project/quarkus-java"
 rm -- "$resources/import.sql"
 cp -- "$current/src/main/resources/application.properties" "$resources/application.properties"
 cp -- "$current/pom.xml" "$backend/pom.xml"
-cp -- "$current/src/main/java/at/htl/repository/"{MqttHealth,ProductionConfiguration}.java "$java/"
+cp -- "$current/src/main/java/at/htl/repository/"{MqttHealth,ProductionConfiguration,SensorConsumerHealth}.java "$java/"
 
 python3 - "$java" <<'PY'
 from pathlib import Path
