@@ -7,7 +7,7 @@ import java.util.Objects;
 public final class SimulatorController implements AutoCloseable {
     private static final long NEVER = Long.MAX_VALUE;
     private static final Duration INITIAL_RETRY = Duration.ofSeconds(1);
-    private static final Duration MAX_RETRY = Duration.ofSeconds(30);
+    private static final Duration MAX_RETRY = Duration.ofSeconds(8);
 
     enum ConnectionState { DISCONNECTED, CONNECTING, CONNECTED, CLOSED }
     private record InFlight(long generation, long sequence, PublicationRequest request) {}

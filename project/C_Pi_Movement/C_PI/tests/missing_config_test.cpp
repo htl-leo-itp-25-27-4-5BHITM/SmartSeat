@@ -10,7 +10,7 @@ int main() {
         return 1;
     } catch (const fake::StopFirmware&) {
         // Missing getenv configuration must not reach radio or broker parsing.
-        if (fake::radio_initializations || fake::allocations || fake::wifi_attempts) return 1;
+        if (fake::watchdog_timeout || fake::radio_initializations || fake::allocations || fake::wifi_attempts) return 1;
         puts("PASS missing broker configuration stays responsive without dereferencing null");
         return 0;
     }

@@ -173,7 +173,7 @@ class SimulatorControllerTest {
             TestRuntime.FakeSession session = fixture.connect(false);
             for (int attempt = 0; attempt < 7; attempt++) {
                 session.connectionLost();
-                long expected = Math.min(1L << attempt, 30);
+                long expected = Math.min(1L << attempt, 8);
                 fixture.runtime.advance(Duration.ofSeconds(expected).minusNanos(1));
                 assertSame(session, fixture.factory.latest());
                 fixture.runtime.advance(Duration.ofNanos(1));
@@ -181,7 +181,7 @@ class SimulatorControllerTest {
                 session.listener.onConnectFailure(new RuntimeException("no broker"));
             }
             assertTrue(fixture.events.stream().filter(e -> e.reconnectDelayMillis() != null)
-                    .allMatch(e -> e.reconnectDelayMillis() <= 30_000));
+                    .allMatch(e -> e.reconnectDelayMillis() <= 8_000));
         }
     }
 

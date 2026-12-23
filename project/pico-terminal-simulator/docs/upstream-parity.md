@@ -16,7 +16,7 @@ The archived OpenSpec change [`harden-admin-sensor-lifecycle`](../../../openspec
 | Priority | Motion wins a shared refresh/liveness deadline | Firmware evaluates motion before heartbeat; upstream host test | Single evaluation selects current motion and suppresses heartbeat |
 | In flight | At most one publication per session | Firmware `Publication.pending` guard | Controller in-flight guard and Paho max-inflight 1 |
 | Reconnect | Publish current motion, otherwise envelope heartbeat; inactive legacy emits nothing | Firmware samples current GPIO on connection; upstream design | Fresh session derives publication from current simulated state |
-| Recovery | Initial 1-second exponential retry capped at 30 seconds | `RETRY_INITIAL_MS 1000`, `RETRY_CAP_MS 30000` | Controller retry deadlines and deterministic tests |
+| Recovery | Initial 1-second exponential retry capped at 8 seconds | `RETRY_INITIAL_MS 1000`, `RETRY_CAP_MS 8000` | Controller retry deadlines and deterministic tests |
 | No replay | No offline sampling queue and no failed/unacknowledged replay | Firmware clears session context; upstream tests discard offline pulse and stale callbacks | Fresh clean Paho client per session, memory persistence, buffering off, generation-gated callbacks |
 | Diagnostics | Routine successes quiet at INFO; PUBACK is broker acknowledgment only | Firmware logging tests and upstream design | Structured INFO/DEBUG sink and sanitized NDJSON evidence |
 

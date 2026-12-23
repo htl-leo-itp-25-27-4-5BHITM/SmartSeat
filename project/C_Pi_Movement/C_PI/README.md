@@ -24,16 +24,18 @@ commits and command history. MQTT uses port 1883 and a 60 second keepalive.
 | DEVICE_NAME | "2" | Positive integer seat id as a string; must exist in backend |
 | MOTION_REFRESH_MS | 5000 | Current active motion refresh interval |
 | LIVENESS_INTERVAL_MS | 10000 | Target time from queue acceptance to the next liveness attempt |
-| WIFI_ATTEMPT_MS | 30000 | Wi-Fi attempt deadline |
-| MQTT_ATTEMPT_MS | 15000 | MQTT acceptance deadline |
+| WIFI_ATTEMPT_MS | 15000 | Wi-Fi attempt deadline |
+| MQTT_ATTEMPT_MS | 8000 | MQTT acceptance deadline |
 | RETRY_INITIAL_MS | 1000 | Initial retry delay per network layer |
-| RETRY_CAP_MS | 30000 | Maximum delay, including up to 250 ms jitter |
+| RETRY_CAP_MS | 8000 | Maximum delay, including up to 250 ms jitter |
+| NO_RESPONSE_RESTART_MS | 300000 | Time without a broker response before the first last-resort restart |
+| DIAGNOSTICS_INTERVAL_MS | 0 | Interval of `pico-diagnostics` messages; 0 disables them |
 | LOG_LEVEL | 2 | 0 ERROR, 1 WARN, 2 INFO, 3 DEBUG |
 
 Change the header defaults or provide compiler definitions. GPIO 18 is sampled
 online every 500 ms and when a current reading is needed for a due publication.
-A reconnect samples immediately. Startup waits at most 10 seconds for a USB serial
-monitor to capture initialization messages.
+A reconnect samples immediately. After power-on, startup waits at most 10 seconds for a
+USB serial monitor to capture initialization messages. Automatic restarts skip this wait.
 
 The Pico allows one QoS 1 publication in flight. Acceptance into the local send
 queue schedules the next liveness attempt, whether the accepted publication is
@@ -57,10 +59,64 @@ capped. MQTT normally resets backoff when a connection succeeds. After a
 publication acknowledgment timeout or error, the Pico carries MQTT backoff
 across successful connections until the first timely `PUBACK`.
 
-Set `PICO_SDK_PATH` and `PICO_TOOLCHAIN_PATH` for the installed SDK/toolchain, then:
+### Recovery without unplugging
+
+The firmware turns off radio power saving and escalates in three steps:
+
+1. **MQTT retry** with capped backoff.
+2. **Wi-Fi rejoin** after two consecutive MQTT failures without a timely `PUBACK` in
+   between, even if the driver still reports the link as up. The old link has to end
+   before the new attempt counts. Rejoins start at least 60 seconds apart. A broker that
+   refuses the connection does not cause a rejoin, because the network path works.
+3. **Restart** after five minutes without a broker response. Only a timely `PUBACK` or an
+   explicit refusal counts as a response. The wait doubles after each unsuccessful
+   restart (5, 10, 20, 40, then 60 minutes), and a timely `PUBACK` resets it. A broker
+   outage of more than five minutes therefore also restarts the Pico.
+
+A hardware watchdog restarts the Pico after 15 seconds if the controller stops running.
+Failed radio or MQTT client initialization restarts it after 1 second, doubling up to
+60 seconds. Missing or invalid configuration stops with an error message and does not
+restart, since only new firmware can fix it.
+
+Every start logs its cause and the number of consecutive automatic restarts. The entry
+is repeated once when a serial monitor connects later:
+
+| Start cause | Meaning |
+| --- | --- |
+| `power-on` | Power was connected, or the unit was reset or flashed |
+| `firmware-hang` | The watchdog ended a hang, crash or failed assertion |
+| `init-failed` | Radio or MQTT client initialization failed |
+| `no-broker-response` | Last-resort restart |
+
+A restart of the Pico does not cut the power to the motion sensor.
+
+### Optional remote diagnostics
+
+With `DIAGNOSTICS_INTERVAL_MS` set to 60000, the Pico publishes one message on
+`pico-diagnostics` after the first `PUBACK` of a session and then every 60 seconds.
+It uses QoS 0, is not retained, and is dropped if it cannot be queued:
+
+```json
+{"id":"2","uptimeSeconds":3600,"startCause":"power-on","restarts":0,"wifiRejoins":1,"mqttReconnects":1,"rssi":-61}
+```
+
+`restarts` is the number of consecutive automatic restarts before this start.
+`wifiRejoins` and `mqttReconnects` count since this start. `rssi` is in dBm, or `null`
+if the radio does not report it. The backend does not read this topic.
+
+Ask the broker operator to allow publishing to `pico-diagnostics` before enabling this.
+Some brokers close the connection after an unauthorized publish, which would interrupt
+the sensor. Change the value in `MotionConfig.h`; passing `CMAKE_CXX_FLAGS` on the CMake
+command line replaces the processor flags of the toolchain and breaks the build.
+
+### Build
+
+Deploy release builds. A debug build keeps assertions that halt the firmware. The startup
+log names the build type. `-DCMAKE_BUILD_TYPE=Release` also switches an existing build
+directory. Set `PICO_SDK_PATH` and `PICO_TOOLCHAIN_PATH` for the installed SDK/toolchain, then:
 
 ```text
-cmake -S project/C_Pi_Movement/C_PI -B project/C_Pi_Movement/C_PI/build -G Ninja -DPICO_BOARD=pico2_w
+cmake -S project/C_Pi_Movement/C_PI -B project/C_Pi_Movement/C_PI/build -G Ninja -DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release
 cmake --build project/C_Pi_Movement/C_PI/build
 ```
 
@@ -104,10 +160,16 @@ startup, connection changes, active/inactive transitions and initial queue/ack;
 DEBUG adds successful periodic queue/ack events. Errors remain visible at INFO.
 Never include reusable secrets in the evidence.
 
-- Boot with Wi-Fi absent: attempts expire within 30 s; retries cap at 30 s.
-- Boot with broker absent: MQTT attempts expire within 15 s; Wi-Fi stays connected.
+- Boot with Wi-Fi absent: attempts expire within 15 s; retries cap at 8 s.
+- Boot with broker absent: MQTT attempts expire within 8 s. Wi-Fi is rejoined after two
+  failures and then at most once per minute.
 - Drop Wi-Fi during motion, restore it, and repeat; recovery needs no power cycle.
-- Restart the broker while Wi-Fi stays up; MQTT recovers independently.
+- Restart the broker while the access point stays up: MQTT recovers, with a Wi-Fi rejoin
+  if two attempts fail in the meantime.
+- Block all traffic while the Wi-Fi link stays up: the log shows a rejoin and a fresh
+  acknowledged publication without a restart.
+- Keep the broker unreachable for more than five minutes: one controlled restart, and the
+  next start names `no-broker-response`.
 - Reconnect with active input: one immediate current observation, then refreshes.
 - Reconnect with inactive input, including after a complete offline pulse: one current heartbeat, never a replayed motion observation.
 - Force queue exhaustion/acknowledgment failure: visible warning, no reboot or backlog;
@@ -176,11 +238,13 @@ CTest runs the controller scenarios at INFO and DEBUG and a separate regression
 for missing configuration. Coverage includes connection deadlines, capped retries,
 repeated MQTT recovery, QoS 1 payloads, motion and heartbeat timing, missing and late
 ACKs, fresh input after queue rejection, deferred motion within a session, callback
-cleanup, and diagnostics.
+cleanup, and diagnostics. It also covers the Wi-Fi rejoin with a stale link status, the
+restart waits and causes, watchdog feeding, and failed initialization. A separate build
+checks the optional `pico-diagnostics` message.
 
 The SDK replacements model the installed lwIP guarantee that disconnect cancels
 pending callbacks. They cannot establish radio behavior, real SDK callback timing,
-USB serial behavior or broker delivery. The physical checklist above remains
+USB serial behavior, real watchdog resets or broker delivery. The physical checklist above remains
 necessary for those checks; a successful host test is not a physical outage test.
 
 Backend `SensorLifecycleContractTest` connects the real ingestion and repository
