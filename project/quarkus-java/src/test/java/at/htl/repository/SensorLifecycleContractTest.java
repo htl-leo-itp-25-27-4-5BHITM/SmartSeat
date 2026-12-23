@@ -50,6 +50,8 @@ class SensorLifecycleContractTest {
         service.sensorHealthService = health;
         healthConfig.acceptFlatMotion = true;
         service.sensorHealthConfig = healthConfig;
+        service.consumer = mock(SensorConsumerHealth.class);
+        service.nanoTime = () -> 0;
         when(em.find(Seat.class, 1L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(seat);
         TypedQuery<Long> candidates = mock(TypedQuery.class);
         when(em.createQuery(anyString(), eq(Long.class))).thenReturn(candidates);
@@ -129,6 +131,8 @@ class SensorLifecycleContractTest {
         resubscribed.seatRepository = repository;
         resubscribed.sensorHealthService = health;
         resubscribed.sensorHealthConfig = healthConfig;
+        resubscribed.consumer = mock(SensorConsumerHealth.class);
+        resubscribed.nanoTime = () -> 0;
         at(36);
         deliver(resubscribed, "{\"id\":1,\"motion\":true}", true);
         assertTrue(seat.getStatus());

@@ -87,6 +87,40 @@ function startBroker() {
         'exec mosquitto -c /tmp/broker.conf'], {vars: {FIXTURE_PASSWORD: secret}});
 }
 
+const heartbeat = seat => JSON.stringify({messageType: 'heartbeat', data: {id: seat}});
+const motion = seat => JSON.stringify({messageType: 'motion', data: {id: seat, motion: true}});
+
+// Publishes in order over one connection, using the credential the fixture broker already has.
+function publish(...messages) {
+    docker(['exec', '-i', broker, 'sh', '-ec',
+        'exec mosquitto_pub -h 127.0.0.1 -u release-fixture -P "$FIXTURE_PASSWORD" -q 1 -t pico-data -l'],
+    {input: messages.join('\n') + '\n'});
+}
+
+// Real sensors keep reporting, so one report may fall into the discard pause after an outage.
+async function reportsAgain(description, ws, seat) {
+    const after = Date.now();
+    await waitFor(description, async () => {
+        publish(heartbeat(seat));
+        await delay(1000);
+        return ws.frames.flat().some(entry => entry.id === seat && Date.parse(entry.sensorLastSeenAt) >= after);
+    });
+}
+
+function logged(text) {
+    const logs = spawnSync('docker', ['logs', app], {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024});
+    assert.equal(logs.status, 0);
+    return (logs.stdout + logs.stderr).split(text).length - 1;
+}
+
+async function staysAlive(base, milliseconds) {
+    const end = Date.now() + milliseconds;
+    while (Date.now() < end) {
+        assert(await healthy(base, '/q/health/live'), 'Liveness failed during a dependency outage');
+        await delay(500);
+    }
+}
+
 async function healthy(base, path) {
     return (await fetch(base + path, {signal: AbortSignal.timeout(5000)})).ok;
 }
@@ -211,9 +245,12 @@ try {
     assert.equal(sql('legacy', snapshot), original);
     assert.equal(sql('legacy', 'SELECT seat_id, endedat, timepassed FROM history WHERE id = 2;'), '3|2026-01-04 00:00:42|52');
     ws.socket.close();
-    docker(['rm', '-f', app]);
+    docker(['rm', '-f', app, broker]);
     await restartDatabase();
     base = await startApp('legacy');
+    await staysAlive(base, 3000);
+    assert(!(await healthy(base, '/q/health/group/mqtt')));
+    startBroker();
     assert.equal(sql('legacy', snapshot), original);
     assert.equal(sql('legacy', 'SELECT count(*) FROM history WHERE seat_id = 3;'), '1');
     assert.equal((await json(base, '/api/dashboard/history/count/2026-01-02')).find(seat => seat.seat_id === 1)?.count, 1);
@@ -248,6 +285,43 @@ try {
         '1|2026-01-03 22:59:50+00|t');
     const completionDate = sql('legacy', 'SELECT endedat::date FROM history WHERE seat_id = 1 AND id > 2;');
     assert.equal((await json(base, '/api/dashboard/history/count/' + completionDate)).find(seat => seat.seat_id === 1)?.count, 1);
+
+    // The database rejects the application while the broker keeps delivering.
+    sql('postgres', `
+        ALTER ROLE smartseat_runtime NOLOGIN;
+        SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'smartseat_runtime';
+    `);
+    await waitFor('database rejection', async () => !(await healthy(base, '/q/health/ready')));
+    publish(heartbeat(1));
+    await staysAlive(base, 5000);
+    sql('postgres', 'ALTER ROLE smartseat_runtime LOGIN;');
+    await waitFor('database access', () => healthy(base, '/q/health/ready'));
+    await reportsAgain('heartbeat after rejected database access', ws, 1);
+
+    // The database stops answering. Each round has one report in progress and 80 waiting behind it.
+    const seatTwo = 'SELECT unoccupied, lastacceptedoccupancy IS NULL, (SELECT count(*) FROM history WHERE seat_id = 2) FROM seat WHERE id = 2;';
+    const seatTwoBefore = sql('legacy', seatTwo);
+    const failure = 'Processing failed for HEARTBEAT message of seat 1';
+    const failures = logged(failure);
+    const socketTimeouts = logged('SocketTimeoutException');
+    const pausedAt = Date.now();
+    const round = [heartbeat(1), ...Array(80).fill(motion(2))];
+    docker(['pause', db]);
+    try {
+        publish(...round);
+        await staysAlive(base, 24_000); // Socket timeout plus discard pause.
+        assert(logged(failure) > failures, 'The report in progress did not fail while the database was unresponsive');
+        assert(logged('SocketTimeoutException') > socketTimeouts, 'No database operation reached the socket timeout');
+        publish(...round);
+        await staysAlive(base, 2000);
+    } finally {
+        docker(['unpause', db]);
+    }
+    await waitFor('database response', () => healthy(base, '/q/health/ready'));
+    await reportsAgain('heartbeat after unresponsive database', ws, 1);
+    assert.equal(sql('legacy', seatTwo), seatTwoBefore, 'Waiting motion changed occupancy after recovery');
+    assert(Date.parse(ws.frames.at(-1).find(seat => seat.id === 2).sensorLastSeenAt) < pausedAt);
+    assert(await healthy(base, '/q/health/group/mqtt'));
 
     docker(['stop', broker]);
     await waitFor('broker status degradation', async () => !(await healthy(base, '/q/health/group/mqtt')));

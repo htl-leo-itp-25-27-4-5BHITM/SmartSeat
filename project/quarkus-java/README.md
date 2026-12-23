@@ -108,9 +108,23 @@ An existing database requires the legacy migration steps in the
 
 ## Health and occupancy recovery
 
-`/q/health/live` reports process liveness, `/q/health/ready` verifies database
-readiness, and `/q/health/group/mqtt` reports the status of the MQTT subscription.
-The dashboard and historical reads remain available during broker outages.
+| Endpoint | Fails when |
+| --- | --- |
+| `/q/health/live` | The sensor consumer was running and has stopped for good. Only a restart fixes this |
+| `/q/health/ready` | The database is unavailable |
+| `/q/health/group/mqtt` | The broker is not connected, or the sensor consumer has stopped for good |
+
+Broker and database outages keep `/q/health/live` healthy, also when the application
+starts before the broker. The dashboard and historical reads remain available during
+broker outages.
+
+A sensor message that cannot be processed is dropped, and processing continues with the
+next one. Sensors report again within ten seconds, so there is no retry. The log contains
+one `Processing failed` error per seat and one `Processing recovered` entry after the next
+success. If a message takes longer than one second, messages that waited behind it are
+dropped as well, for five seconds after a failure and one second after a success.
+Otherwise old motion would count as current. In production, a database connection that
+does not answer for 15 seconds fails. This limit applies to every query.
 
 An active interval whose last accepted observation is missing or inconsistent
 appears as `UNKNOWN`. Fresh motion starts a new interval and archives the former

@@ -173,6 +173,19 @@ the observed schema and running image, including when recovering a fallback.
 
 ## Verification and recovery
 
+Kubernetes restarts the application container if `/q/health/live` fails. This happens
+if the sensor consumer has stopped for good, which the check reports as
+`pico-data consumer`. After the restart, seats show `UNKNOWN` sensor health until their
+sensors report again, or `ONLINE` with `accept-flat-motion=true`. Inspect the log of the previous container for the cause:
+
+```sh
+kubectl --context "$CONTEXT" --namespace "$NAMESPACE" logs deployment/smartseat-app --previous
+```
+
+Broker and database outages do not cause a restart. A failing `/q/health/group/mqtt`
+with healthy liveness points to the broker, and a failing `/q/health/ready` to the
+database.
+
 Use the approved dedicated idle test device. Its only traffic during verification
 should be envelope heartbeats for its assigned seat on `pico-data`. The known
 historical result should be for a closed date.

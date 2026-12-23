@@ -2,12 +2,19 @@ package at.htl.repository;
 
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.smallrye.reactive.messaging.mqtt.MqttMessage;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SensorServiceTest {
@@ -15,6 +22,15 @@ class SensorServiceTest {
     private final SeatRepository repository = mock(SeatRepository.class);
     private final SensorHealthService health = mock(SensorHealthService.class);
     private final SensorHealthConfig config = new SensorHealthConfig();
+    private static final String MOTION = "{\"messageType\":\"motion\",\"data\":{\"id\":1,\"motion\":true}}";
+    private static final Logger SENSOR_LOG = Logger.getLogger("at.htl.sensor");
+    private final List<LogRecord> records = new ArrayList<>();
+    private final Handler capture = new Handler() {
+        @Override public void publish(LogRecord record) { records.add(record); }
+        @Override public void flush() {}
+        @Override public void close() {}
+    };
+    private long now;
 
     @BeforeEach
     void setup() {
@@ -22,6 +38,14 @@ class SensorServiceTest {
         service.seatRepository = repository;
         service.sensorHealthService = health;
         service.sensorHealthConfig = config;
+        service.consumer = mock(SensorConsumerHealth.class);
+        service.nanoTime = () -> now;
+        SENSOR_LOG.addHandler(capture);
+    }
+
+    @AfterEach
+    void stopCapturing() {
+        SENSOR_LOG.removeHandler(capture);
     }
 
     private void deliver(String json, boolean retained) {
@@ -97,16 +121,111 @@ class SensorServiceTest {
     }
 
     @Test
-    void processingFailureDoesNotPublishHealthOrACombinedSnapshot() {
-        when(repository.updateSeatFromSensor(1L)).thenThrow(new IllegalStateException("database unavailable"));
-        var message = spy(MqttMessage.of("pico-data",
-                "{\"messageType\":\"motion\",\"data\":{\"id\":1,\"motion\":true}}"
-                        .getBytes(StandardCharsets.UTF_8),
-                MqttQoS.AT_LEAST_ONCE, false));
-
-        assertThrows(IllegalStateException.class, () -> service.handleIncoming(message));
-
+    void failedSeatUpdateIsConsumedWithoutHealthOrSnapshot() {
+        when(repository.updateSeatFromSensor(1L))
+                .thenThrow(new IllegalStateException("database unavailable"))
+                .thenReturn(true);
+        deliver(MOTION, false);
         verifyNoInteractions(health);
-        verify(message, never()).ack();
+
+        deliver(MOTION, false);
+        verify(health).recordAccepted(1L, true);
+        verify(health).publishCurrent();
+    }
+
+    @Test
+    void failedSnapshotKeepsLiveness() {
+        when(repository.acceptHeartbeat(1L)).thenReturn(true);
+        doThrow(new IllegalStateException("database unavailable")).doNothing().when(health).publishCurrent();
+        deliver(heartbeat(1), false);
+        verify(health).recordAccepted(1L, true);
+
+        deliver(heartbeat(1), false);
+        verify(health, times(2)).recordAccepted(1L, true);
+        verify(health, times(2)).publishCurrent();
+    }
+
+    @Test
+    void errorsStillStopTheConsumer() {
+        when(repository.acceptHeartbeat(1L)).thenThrow(new OutOfMemoryError());
+        assertThrows(OutOfMemoryError.class, () -> deliver(heartbeat(1), false));
+    }
+
+    @Test
+    void slowFailureDiscardsWaitingMessagesForFiveSeconds() {
+        when(repository.acceptHeartbeat(anyLong())).thenAnswer(call -> {
+            now += SensorService.SLOW + 1;
+            throw new IllegalStateException("timeout");
+        });
+        deliver(heartbeat(1), false);
+        for (int i = 0; i < 200; i++) deliver(MOTION, false);
+        now += SensorService.PAUSE_AFTER_FAILURE - 1;
+        deliver(MOTION, false);
+        verify(repository, never()).updateSeatFromSensor(anyLong());
+        verifyNoInteractions(health);
+
+        now += 1;
+        when(repository.updateSeatFromSensor(1L)).thenReturn(true);
+        deliver(MOTION, false);
+        verify(health).recordAccepted(1L, true);
+    }
+
+    @Test
+    void slowSuccessDiscardsWaitingMessagesForOneSecond() {
+        when(repository.acceptHeartbeat(1L)).thenAnswer(call -> {
+            now += SensorService.SLOW + 1;
+            return true;
+        });
+        when(repository.updateSeatFromSensor(1L)).thenReturn(true);
+        deliver(heartbeat(1), false);
+        verify(health).recordAccepted(1L, true);
+        deliver(MOTION, false);
+        verify(repository, never()).updateSeatFromSensor(anyLong());
+
+        now += SensorService.PAUSE_AFTER_SUCCESS;
+        deliver(MOTION, false);
+        verify(repository).updateSeatFromSensor(1L);
+    }
+
+    @Test
+    void fastFailureOfOneSeatDoesNotAffectAnother() {
+        when(repository.acceptHeartbeat(1L)).thenThrow(new IllegalStateException("seat fault"));
+        when(repository.acceptHeartbeat(2L)).thenReturn(true);
+        for (int i = 0; i < 3; i++) {
+            deliver(heartbeat(1), false);
+            deliver(heartbeat(2), false);
+        }
+        verify(health, times(3)).recordAccepted(2L, true);
+        verify(health, never()).recordAccepted(eq(1L), anyBoolean());
+        assertEquals(1, logged(Level.SEVERE).size());
+    }
+
+    @Test
+    void seriesOfFailuresIsLoggedOnceWithoutDetails() {
+        when(repository.acceptHeartbeat(7L))
+                .thenThrow(new IllegalStateException("password=hunter2", new java.net.SocketTimeoutException("hunter2")))
+                .thenThrow(new IllegalStateException("password=hunter2"))
+                .thenReturn(true);
+        for (int i = 0; i < 4; i++) deliver(heartbeat(7), false);
+
+        assertEquals(List.of("Processing failed for HEARTBEAT message of seat 7: java.lang.IllegalStateException, "
+                + "caused by java.net.SocketTimeoutException"), logged(Level.SEVERE));
+        assertEquals(List.of("Processing recovered for seat 7"), logged(Level.INFO));
+        assertTrue(records.stream().noneMatch(record -> record.getThrown() != null
+                || text(record).contains("hunter2") || text(record).contains("messageType")));
+    }
+
+    private static String heartbeat(long seat) {
+        return "{\"messageType\":\"heartbeat\",\"data\":{\"id\":" + seat + "}}";
+    }
+
+    private List<String> logged(Level level) {
+        return records.stream().filter(record -> record.getLevel().intValue() == level.intValue())
+                .map(SensorServiceTest::text).toList();
+    }
+
+    private static String text(LogRecord record) {
+        return record instanceof org.jboss.logmanager.ExtLogRecord extended
+                ? extended.getFormattedMessage() : record.getMessage();
     }
 }
