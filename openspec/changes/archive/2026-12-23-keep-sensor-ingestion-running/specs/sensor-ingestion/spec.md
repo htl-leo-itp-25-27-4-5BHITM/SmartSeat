@@ -13,13 +13,20 @@ A failure while processing one valid sensor message SHALL NOT stop the processin
 - **WHEN** the database recovers and the sensor sends its next valid message
 - **THEN** the message is processed normally and the sensor becomes `ONLINE` without an application restart
 
+#### Scenario: Realtime update fails
+- **WHEN** a heartbeat has been accepted and the following snapshot delivery fails
+- **THEN** `lastSeenAt` keeps the new reception time and later messages are processed
+
+### Requirement: Stale backlog discarding
+If processing one message takes longer than one second, the service SHALL discard the messages that waited behind it instead of treating them as current observations. It SHALL discard messages for five seconds after a failure and for one second after a success.
+
 #### Scenario: Database outage lasts several minutes
 - **WHEN** several sensors keep sending while every database operation fails slowly for ten minutes
 - **THEN** the consumer keeps running, and messages that waited during the outage do not refresh occupancy or liveness after recovery
 
-#### Scenario: Realtime update fails
-- **WHEN** a heartbeat has been accepted and the following snapshot delivery fails
-- **THEN** `lastSeenAt` keeps the new reception time and later messages are processed
+#### Scenario: Slow processing succeeds
+- **WHEN** processing one message takes longer than one second and succeeds
+- **THEN** its result is kept, messages that waited behind it are discarded, and a message arriving more than one second later is processed
 
 ### Requirement: Bounded processing time
 In production, a database connection that stops responding SHALL NOT block sensor message processing for more than 15 seconds per database operation. The affected message SHALL then be handled as a processing failure.
