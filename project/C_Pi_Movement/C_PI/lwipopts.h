@@ -1,10 +1,8 @@
 #ifndef _LWIPOPTS_H
 #define _LWIPOPTS_H
 
-// Need more memory for TLS
-#ifdef MQTT_CERT_INC
-#define MEM_SIZE 8000
-#endif
+// Every queued TCP segment takes about 1500 bytes, so the default of 4000 is too tight.
+#define MEM_SIZE 16000
 
 // Generally you would define your own explicit list of lwIP options
 // (see https://www.nongnu.org/lwip/2_1_x/group__lwip__opts.html)

@@ -112,6 +112,7 @@ pico_enable_stdio_usb(C_PI 1)
 target_link_libraries(C_PI
     pico_stdlib
     hardware_adc
+    hardware_watchdog
     pico_cyw43_arch_lwip_threadsafe_background
     pico_lwip_mqtt
     pico_mbedtls
