@@ -73,6 +73,13 @@ With default settings, the device SHALL limit a Wi-Fi attempt to 15 seconds, an 
 - **WHEN** connection attempts keep failing
 - **THEN** no retry delay exceeds 8 seconds
 
+### Requirement: Independent reconnect attempts
+The device SHALL abandon an interrupted MQTT connection before it starts the next one. Unacknowledged data of earlier connections SHALL NOT prevent or delay a new connection attempt.
+
+#### Scenario: Earlier connections ended without acknowledgment
+- **WHEN** several connections were interrupted while publications were unacknowledged and the network path works again
+- **THEN** the first MQTT connection attempt over the restored path is sent without waiting for the earlier connections to time out
+
 ### Requirement: Restart and recovery diagnostics
 At startup the device SHALL log whether it started after power-on, a firmware hang, failed initialization or a last-resort restart, together with the number of consecutive automatic restarts. It SHALL repeat this entry when a serial monitor first connects after startup. It SHALL log every forced Wi-Fi rejoin and every controlled restart with its reason.
 
