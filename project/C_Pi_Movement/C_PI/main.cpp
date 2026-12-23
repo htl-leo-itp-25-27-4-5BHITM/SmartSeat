@@ -8,6 +8,7 @@
 #include "pico/unique_id.h"
 #include "hardware/watchdog.h"
 #include "lwip/apps/mqtt.h"
+#include "lwip/apps/mqtt_priv.h"
 #include "lwip/ip_addr.h"
 #include "DeviceCredentials.h"
 #include "WLANConf.h"
@@ -146,10 +147,24 @@ static void set_led(bool on) {
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);
 }
 
+// mqtt_disconnect() closes gracefully, so a dead connection keeps its unacknowledged data
+// in the small lwIP heap for a minute or more. The next CONNECT then finds no memory and is
+// never sent, although TCP connects. Must not run inside a callback of this connection.
+static void abort_connection() {
+    altcp_pcb* connection = app.client->conn;
+    if (!connection) return;
+    app.client->conn = nullptr;
+    altcp_err(connection, nullptr);
+    altcp_abort(connection);
+}
+
 static void clear_session() {
     // lwIP 2.2 SDK mqtt_disconnect detaches TCP callbacks, cancels the timer and
     // clears pending request callbacks synchronously before these contexts are reused.
-    if (app.client) mqtt_disconnect(app.client);
+    if (app.client) {
+        abort_connection();
+        mqtt_disconnect(app.client);
+    }
     ++app.session;
     app.publication = {};
     app.last_motion = false;

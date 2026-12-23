@@ -332,7 +332,7 @@ static void missing_ack_reconnects_with_current_input() {
         fake::motion = !motion;
         step(due + 25);
         CHECK(app.state == State::RETRY_WAIT && app.retry == Layer::MQTT);
-        CHECK(fake::disconnects == 1 && fake::request == nullptr);
+        CHECK(fake::disconnects == 1 && fake::aborts == 1 && fake::request == nullptr);
         CHECK(!app.publication.pending && app.session != old_session);
         const std::string timeout = motion ? "motion acknowledgment timeout" : "heartbeat acknowledgment timeout";
         const auto first_log = captured.find(timeout);

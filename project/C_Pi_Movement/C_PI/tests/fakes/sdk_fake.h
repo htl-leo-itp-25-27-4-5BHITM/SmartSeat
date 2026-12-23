@@ -15,7 +15,8 @@ constexpr int CYW43_AUTH_WPA2_AES_PSK = 1, CYW43_WL_GPIO_LED_PIN = 0;
 constexpr int GPIO_IN = 0, PICO_UNIQUE_BOARD_ID_SIZE_BYTES = 8;
 constexpr int MQTT_CONNECT_ACCEPTED = 0, MQTT_CONNECT_DISCONNECTED = 256;
 using mqtt_connection_status_t = int;
-struct mqtt_client_t { bool connected = false; };
+struct altcp_pcb { bool error_callback = true; };
+struct mqtt_client_t { bool connected = false; altcp_pcb* conn = nullptr; };
 struct ip_addr_t {};
 struct mqtt_connect_client_info_t {
     const char* client_id = nullptr;
@@ -48,6 +49,8 @@ inline int wifi_attempts = 0, mqtt_attempts = 0, allocations = 0, disconnects = 
 inline int lock_depth = 0;
 inline bool motion = false, led = false;
 inline mqtt_client_t client;
+inline altcp_pcb tcp;
+inline int aborts = 0;
 inline connection_cb connection = nullptr;
 inline request_cb request = nullptr;
 inline void* connection_arg = nullptr;
@@ -71,6 +74,8 @@ inline void reset() {
     wifi_attempts = mqtt_attempts = allocations = disconnects = reads = lock_depth = 0;
     motion = led = false;
     client = {};
+    tcp = {};
+    aborts = 0;
     connection = nullptr;
     request = nullptr;
     connection_arg = request_arg = nullptr;
@@ -147,8 +152,17 @@ inline mqtt_client_t* mqtt_client_new() {
     ++fake::allocations;
     return fake::allocation_fails ? nullptr : &fake::client;
 }
+inline void altcp_err(altcp_pcb* connection, void (*callback)(void*, err_t)) {
+    connection->error_callback = callback != nullptr;
+}
+inline void altcp_abort(altcp_pcb* connection) {
+    fake::locked();
+    if (connection->error_callback) throw std::runtime_error("Abort would call back into the client");
+    ++fake::aborts;
+}
 inline void mqtt_disconnect(mqtt_client_t* client) {
     fake::locked();
+    if (client->conn) throw std::runtime_error("Graceful close keeps data of a dead connection");
     ++fake::disconnects;
     client->connected = false;
     // Model the documented SDK guarantee: disconnect detaches all pending callbacks.
@@ -156,13 +170,15 @@ inline void mqtt_disconnect(mqtt_client_t* client) {
     fake::connection = nullptr;
     fake::request_arg = fake::connection_arg = nullptr;
 }
-inline int mqtt_client_connect(mqtt_client_t*, const ip_addr_t*, int,
+inline int mqtt_client_connect(mqtt_client_t* client, const ip_addr_t*, int,
                                connection_cb callback, void* arg,
                                const mqtt_connect_client_info_t*) {
     fake::locked();
     ++fake::mqtt_attempts;
     fake::connection = callback;
     fake::connection_arg = arg;
+    fake::tcp.error_callback = true;
+    client->conn = fake::connect_error ? nullptr : &fake::tcp;
     return fake::connect_error;
 }
 inline bool mqtt_client_is_connected(mqtt_client_t* client) {

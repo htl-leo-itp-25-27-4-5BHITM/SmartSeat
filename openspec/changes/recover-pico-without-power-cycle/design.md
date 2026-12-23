@@ -45,6 +45,8 @@ An earlier firmware rebooted on every failed acknowledgment. `overhaul-pico-moti
 
 10. **Deploy release builds.** The local build directory is currently configured as `Debug`. Log the build type at startup and document `-DCMAKE_BUILD_TYPE=Release` with a fresh build directory. The watchdog covers assertions that remain.
 
+11. **Abort dead connections.** `mqtt_disconnect` closes gracefully, so lwIP keeps unacknowledged data for retransmission. Each segment takes about 1500 bytes of the heap, and a few of them prevent the next `CONNECT` from being queued. Abort the connection before `mqtt_disconnect`, which needs the private lwIP header `mqtt_priv.h`, and raise `MEM_SIZE` from 4000 to 16000 bytes. *Alternative:* only a larger heap. Rejected because dead connections would still pile up during long outages.
+
 ## Risks / Trade-offs
 
 - [The actual cause may be power, the cable or the sensor] → Task 5.1 collects evidence while the failed unit keeps its power. A unit that stays dead despite the watchdog points to hardware.
